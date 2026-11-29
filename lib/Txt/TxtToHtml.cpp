@@ -8,7 +8,7 @@
 #include <cstring>
 
 const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
-  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 1 -->" : "<!-- TXT_CACHE_VERSION: 1 -->";
+  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 2 -->" : "<!-- TXT_CACHE_VERSION: 2 -->";
 }
 
 size_t TxtToHtml::escapedHtmlSize(const std::string_view text) {
@@ -76,24 +76,17 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
   TxtToHtml::streamEscapedHtml(writeStr, title);
   writeStr("</title></head>\n<body>\n");
 
-  // Incremental UTF-8 validation (survives readFn chunk boundaries): any
-  // invalid byte/sequence becomes U+FFFD so the section XML parser never sees
-  // malformed input. Lead-byte bounds (overlong/surrogate/range) are checked
-  // via the first continuation's allowed window.
-  uint8_t utf8Pending[4] = {0, 0, 0, 0};
-  uint8_t utf8Len = 0;
-  uint8_t utf8Expect = 0;
-  uint8_t contMin = 0x80;
-  uint8_t contMax = 0xBF;
-  auto utf8Reset = [&]() {
-    utf8Len = 0;
-    utf8Expect = 0;
-    contMin = 0x80;
-    contMax = 0xBF;
-  };
-  auto writeReplacement = [&]() {
-    writeStr("\xEF\xBF\xBD");
-    utf8Reset();
+  // The output is declared UTF-8 and expat stops at the first byte that is not
+  // valid UTF-8 or not an XML character, so a sequence is only copied once it
+  // is complete and valid; anything else becomes U+FFFD. Sequences may span reads.
+  uint8_t seq[4];
+  size_t seqLen = 0;
+  size_t seqNeed = 0;
+  uint32_t cp = 0;
+  auto writeReplacement = [&]() { writeStr("\xEF\xBF\xBD"); };
+  auto abandonSequence = [&]() {
+    if (seqNeed > 0) writeReplacement();
+    seqLen = seqNeed = 0;
   };
 
   bool isStart = true;
@@ -112,26 +105,25 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
 
     for (int i = startIdx; i < bytesRead; i++) {
       uint8_t b = inBuf[i];
-
-      if (utf8Expect > 0) {
-        if (b >= contMin && b <= contMax) {
-          // Restricted windows (overlong/surrogate/range guards) apply to the
-          // FIRST continuation only; later ones are plain 0x80-0xBF.
-          contMin = 0x80;
-          contMax = 0xBF;
-          utf8Pending[utf8Len++] = b;
-          utf8Expect--;
-          if (utf8Expect == 0) {
-            for (uint8_t k = 0; k < utf8Len; k++) {
-              writeByte(utf8Pending[k]);
+      if (seqNeed > 0) {
+        if ((b & 0xC0) == 0x80) {
+          seq[seqLen++] = b;
+          cp = (cp << 6) | (b & 0x3F);
+          if (seqLen == seqNeed) {
+            const uint32_t minimum = seqNeed == 2 ? 0x80 : seqNeed == 3 ? 0x800 : 0x10000;
+            const bool valid =
+                cp >= minimum && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) && cp != 0xFFFE && cp != 0xFFFF;
+            if (valid) {
+              for (size_t k = 0; k < seqLen; k++) writeByte(seq[k]);
+            } else {
+              writeReplacement();
             }
-            utf8Reset();
+            seqLen = seqNeed = 0;
           }
           continue;
         }
-        writeReplacement();  // falls through: reprocess b as a fresh byte
+        abandonSequence();  // then handle `b` on its own
       }
-
       if (b == '\r') continue;
 
       if (b == '\n') {
@@ -159,55 +151,24 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
       }
       atLineStart = false;
 
-      if (b < 0x80) {
-        if (b == '&' || b == '<' || b == '>') {
-          const char special = static_cast<char>(b);
-          TxtToHtml::streamEscapedHtml(writeStr, std::string_view(&special, 1));
-        } else if (b < 0x20 && b != '\t') {
-          writeByte(' ');
-        } else {
-          writeByte(b);
-        }
-        continue;
+      if (b == '&' || b == '<' || b == '>') {
+        const char special = static_cast<char>(b);
+        TxtToHtml::streamEscapedHtml(writeStr, std::string_view(&special, 1));
+      } else if (b < 0x20 && b != '\t') {
+        writeByte(' ');
+      } else if (b < 0x80) {
+        writeByte(b);
+      } else if (b >= 0xC2 && b <= 0xF4) {
+        seq[0] = b;
+        seqLen = 1;
+        seqNeed = b <= 0xDF ? 2 : b <= 0xEF ? 3 : 4;
+        cp = b & (b <= 0xDF ? 0x1F : b <= 0xEF ? 0x0F : 0x07);
+      } else {
+        writeReplacement();
       }
-
-      if (b <= 0xDF) {  // 2-byte lead
-        if (b < 0xC2) {
-          writeReplacement();  // C0/C1 are overlong
-          continue;
-        }
-        utf8Pending[0] = b;
-        utf8Len = 1;
-        utf8Expect = 1;
-        contMin = 0x80;
-        contMax = 0xBF;
-        continue;
-      }
-      if (b <= 0xEF) {  // 3-byte lead
-        utf8Pending[0] = b;
-        utf8Len = 1;
-        utf8Expect = 2;
-        // E0 rejects overlong (cont < A0), ED rejects surrogates (cont > 9F)
-        contMin = (b == 0xE0) ? 0xA0 : 0x80;
-        contMax = (b == 0xED) ? 0x9F : 0xBF;
-        continue;
-      }
-      if (b <= 0xF4) {  // 4-byte lead
-        utf8Pending[0] = b;
-        utf8Len = 1;
-        utf8Expect = 3;
-        // F0 rejects overlong (cont < 90), F4 rejects > U+10FFFF (cont > 8F)
-        contMin = (b == 0xF0) ? 0x90 : 0x80;
-        contMax = (b == 0xF4) ? 0x8F : 0xBF;
-        continue;
-      }
-      writeReplacement();  // F5-FF and stray continuations
     }
   }
-
-  if (utf8Expect > 0) {
-    writeReplacement();  // truncated sequence at end of input
-  }
+  abandonSequence();
 
   if (bytesRead < 0 && !sinkSatisfied) {
     LOG_ERR("TXT", "Read error while streaming TXT/MD: %.*s", static_cast<int>(filename.size()), filename.data());
