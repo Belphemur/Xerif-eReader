@@ -192,19 +192,19 @@ EPD_PACKED_END
 
 /// Data stored for FONT AS A WHOLE
 struct EpdFontData {
-  const uint8_t* bitmap;                ///< Glyph bitmaps, concatenated
-  const EpdGlyph* glyph;                ///< Glyph array
-  const EpdUnicodeInterval* intervals;  ///< Valid unicode intervals for this font
-  uint32_t intervalCount;               ///< Number of unicode intervals.
-  uint8_t advanceY;                     ///< Newline distance (y axis)
-  int ascender;                         ///< Maximal height of a glyph above the base line
-  int descender;                        ///< Maximal height of a glyph below the base line
-  bool is2Bit;
-  const EpdFontGroup* groups;                 ///< NULL for uncompressed fonts
-  uint16_t groupCount;                        ///< 0 for uncompressed fonts
-  const uint16_t* glyphToGroup;               ///< Per-glyph group ID (nullptr for contiguous-group fonts)
-  const EpdKernClassEntry* kernLeftClasses;   ///< Sorted left-side class map (nullptr if none)
-  const EpdKernClassEntry* kernRightClasses;  ///< Sorted right-side class map (nullptr if none)
+  const uint8_t* bitmap = nullptr;                ///< Glyph bitmaps, concatenated
+  const EpdGlyph* glyph = nullptr;                ///< Glyph array
+  const EpdUnicodeInterval* intervals = nullptr;  ///< Valid unicode intervals for this font
+  uint32_t intervalCount = 0;                     ///< Number of unicode intervals.
+  uint8_t advanceY = 0;                           ///< Newline distance (y axis)
+  int ascender = 0;                               ///< Maximal height of a glyph above the base line
+  int descender = 0;                              ///< Maximal height of a glyph below the base line
+  bool is2Bit = false;
+  const EpdFontGroup* groups = nullptr;                 ///< NULL for uncompressed fonts
+  uint16_t groupCount = 0;                              ///< 0 for uncompressed fonts
+  const uint16_t* glyphToGroup = nullptr;               ///< Per-glyph group ID (nullptr for contiguous-group fonts)
+  const EpdKernClassEntry* kernLeftClasses = nullptr;   ///< Sorted left-side class map (nullptr if none)
+  const EpdKernClassEntry* kernRightClasses = nullptr;  ///< Sorted right-side class map (nullptr if none)
   /// Split form of the two class maps, used by the built-in fonts instead of the packed
   /// EpdKernClassEntry arrays above (which are left null for them). Same total size — 2 + 1 bytes
   /// per entry either way — but measurably faster: the class lookups are ~96% of getKerning(),
@@ -216,11 +216,11 @@ struct EpdFontData {
   /// SD-card fonts keep the packed form: the .cpfont format stores it verbatim and maps it in
   /// place (see the static_asserts in SdCardFont.cpp). Whichever pointer is non-null selects the
   /// representation, so the two coexist with one branch.
-  const uint16_t* kernLeftCodepoints;   ///< nullptr when this font uses the packed form
-  const uint8_t* kernLeftClassIds;      ///< parallel to kernLeftCodepoints
-  const uint16_t* kernRightCodepoints;  ///< nullptr when this font uses the packed form
-  const uint8_t* kernRightClassIds;     ///< parallel to kernRightCodepoints
-  const int8_t* kernMatrix;             ///< Flat leftClassCount x rightClassCount matrix, 4.4 fixed-point in pixels
+  const uint16_t* kernLeftCodepoints = nullptr;   ///< nullptr when this font uses the packed form
+  const uint8_t* kernLeftClassIds = nullptr;      ///< parallel to kernLeftCodepoints
+  const uint16_t* kernRightCodepoints = nullptr;  ///< nullptr when this font uses the packed form
+  const uint8_t* kernRightClassIds = nullptr;     ///< parallel to kernRightCodepoints
+  const int8_t* kernMatrix = nullptr;  ///< Flat leftClassCount x rightClassCount matrix, 4.4 fixed-point in pixels
   /// Sparse (CSR) kerning — the built-in fonts use this instead of `kernMatrix`, which is left
   /// null for them. Measured across the built-in set, 86.6% of the dense matrix entries are zero,
   /// so storing only the non-zero ones is roughly a quarter of the size. Values are identical, so
@@ -230,15 +230,15 @@ struct EpdFontData {
   /// kernRowOffsets has kernLeftClassCount + 1 entries; row `l` occupies
   /// [kernRowOffsets[l], kernRowOffsets[l+1]) in the other two arrays, sorted ascending by
   /// column so the lookup can scan it and stop early.
-  const uint16_t* kernRowOffsets;        ///< nullptr when this font uses the dense matrix
-  const uint8_t* kernSparseCols;         ///< 0-based right class of each stored entry
-  const int8_t* kernSparseValues;        ///< 4.4 fixed-point value of each stored entry
-  uint16_t kernLeftEntryCount;           ///< Entries in kernLeftClasses
-  uint16_t kernRightEntryCount;          ///< Entries in kernRightClasses
-  uint8_t kernLeftClassCount;            ///< Number of distinct left classes (matrix rows)
-  uint8_t kernRightClassCount;           ///< Number of distinct right classes (matrix cols)
-  const EpdLigaturePair* ligaturePairs;  ///< Sorted ligature pair table (nullptr if none)
-  uint32_t ligaturePairCount;            ///< Number of entries in ligaturePairs
+  const uint16_t* kernRowOffsets = nullptr;        ///< nullptr when this font uses the dense matrix
+  const uint8_t* kernSparseCols = nullptr;         ///< 0-based right class of each stored entry
+  const int8_t* kernSparseValues = nullptr;        ///< 4.4 fixed-point value of each stored entry
+  uint16_t kernLeftEntryCount = 0;                 ///< Entries in kernLeftClasses
+  uint16_t kernRightEntryCount = 0;                ///< Entries in kernRightClasses
+  uint8_t kernLeftClassCount = 0;                  ///< Number of distinct left classes (matrix rows)
+  uint8_t kernRightClassCount = 0;                 ///< Number of distinct right classes (matrix cols)
+  const EpdLigaturePair* ligaturePairs = nullptr;  ///< Sorted ligature pair table (nullptr if none)
+  uint32_t ligaturePairCount = 0;                  ///< Number of entries in ligaturePairs
 
   /// On-demand glyph loading for fonts that don't keep all glyphs in RAM (e.g. SD card fonts).
   /// Called by getGlyph() when a codepoint is not found in the interval table.
@@ -246,25 +246,25 @@ struct EpdFontData {
   /// replacement glyph.  The returned pointer is valid until the next glyphMissHandler
   /// call that causes a ring-buffer eviction — callers must consume it (measure or draw)
   /// before requesting another missed glyph.
-  const EpdGlyph* (*glyphMissHandler)(void* ctx, uint32_t codepoint);
+  const EpdGlyph* (*glyphMissHandler)(void* ctx, uint32_t codepoint) = nullptr;
 
   /// Context pointer for glyphMissHandler (typically SdCardFont*).  Also used by
   /// GfxRenderer::getGlyphBitmap() to retrieve overflow bitmaps via SdCardFont.
-  void* glyphMissCtx;
+  void* glyphMissCtx = nullptr;
 
   /// Full-coverage query for fonts whose interval table only reflects what is
   /// currently in RAM (SD card fonts: stub/mini data cover at most one page of
   /// glyphs).  Called by hasCodepoint() when the interval table misses; must
   /// answer from RAM-resident data without storage I/O.  Shares glyphMissCtx.
   /// nullptr for fonts whose interval table is already complete (built-ins).
-  bool (*coverageHandler)(void* ctx, uint32_t codepoint);
+  bool (*coverageHandler)(void* ctx, uint32_t codepoint) = nullptr;
 
   /// Kind of font behind glyphMissCtx (MISS_CTX_*). MISS_CTX_SD_CARD = legacy
   /// SdCardFont overflow ring (getGlyphBitmap recovers the SdCardFont and
   /// serves overflow bitmaps). MISS_CTX_RING = the adapter stores faulted
   /// bitmaps at data->bitmap[glyph->dataOffset], so getGlyphBitmap takes the
   /// standard tail — the ctx must NOT be reinterpreted as an SdCardFont.
-  uint8_t missKind;
+  uint8_t missKind = 0;
 
   /// Complex-script shaping (ComplexShaper). When non-null, the renderer hands
   /// it any text containing a complex-script run and draws the ShapingTokens.h
@@ -274,7 +274,7 @@ struct EpdFontData {
   /// behind upstream (vectorBitmapHandler/kernHandler, TtfEpdFont engine) —
   /// native fonts come from the SDK's FreeInkBook engine — but the shaping
   /// slot itself is engine-independent and SD fonts carry it.
-  bool (*shapeHandler)(void* ctx, const char* utf8, std::string* out);
+  bool (*shapeHandler)(void* ctx, const char* utf8, std::string* out) = nullptr;
   const EpdBuiltinGlyph* builtinGlyphs = nullptr;
 
   // SD caches identify resident glyphs by their original addresses.
