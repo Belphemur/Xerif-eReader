@@ -18,10 +18,11 @@ EpdBookFont::~EpdBookFont() { decomp_.deinit(); }
 int16_t EpdBookFont::advance(uint32_t codepoint, uint16_t sizePx, uint8_t styleFlags) {
   (void)sizePx;
   (void)styleFlags;
-  const EpdGlyph* g = font_.getGlyph(codepoint);
+  EpdGlyph scratch;
+  const EpdGlyph* g = font_.getGlyph(codepoint, scratch);
   if (g) return static_cast<int16_t>(fp4::toPixel(g->advanceX));
   // Missing glyph: advance by the space width so words don't collapse.
-  const EpdGlyph* space = font_.getGlyph(' ');
+  const EpdGlyph* space = font_.getGlyph(' ', scratch);
   return static_cast<int16_t>(space ? fp4::toPixel(space->advanceX) : 0);
 }
 
@@ -51,10 +52,11 @@ bool EpdBookFont::hasGlyph(uint32_t codepoint) const { return font_.hasCodepoint
 
 const GlyphBitmap* EpdBookFont::rasterize(uint32_t codepoint, uint16_t sizePx) {
   (void)sizePx;
-  const EpdGlyph* g = font_.getGlyph(codepoint);
+  EpdGlyph scratch;
+  uint32_t glyphIndex = 0;
+  const EpdGlyph* g = font_.getGlyph(codepoint, scratch, &glyphIndex);
   if (!g) return nullptr;
 
-  const uint32_t glyphIndex = static_cast<uint32_t>(g - data_->glyph);
   const uint8_t* packed = nullptr;
   if (data_->groups != nullptr && data_->groupCount > 0) {
     // Grouped storage: decompress the glyph's group (hot-group caching inside

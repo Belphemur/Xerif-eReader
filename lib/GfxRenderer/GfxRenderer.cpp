@@ -3031,7 +3031,7 @@ void GfxRenderer::drawTextDither(int fontId, int x, int y, const char* text, Col
       const auto kernFP = font.getKerning(prevCp, cp, style);
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP);
     }
-    const EpdGlyph* glyph = font.getGlyph(cp, style);
+    const auto glyph = font.getGlyph(cp, style);
     lastBaseLeft = glyph ? glyph->left : 0;
     lastBaseWidth = glyph ? glyph->width : 0;
     lastBaseTop = glyph ? glyph->top : 0;
@@ -3084,7 +3084,7 @@ void GfxRenderer::drawTextRotated90CWDither(int fontId, int x, int y, const char
       const auto kernFP = font.getKerning(prevCp, cp, style);
       lastBaseY -= fp4::toPixel(prevAdvanceFP + kernFP);
     }
-    const EpdGlyph* glyph = font.getGlyph(cp, style);
+    const auto glyph = font.getGlyph(cp, style);
     lastBaseLeft = glyph ? glyph->left : 0;
     lastBaseWidth = glyph ? glyph->width : 0;
     lastBaseTop = glyph ? glyph->top : 0;
