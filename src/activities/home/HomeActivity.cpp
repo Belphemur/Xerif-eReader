@@ -12,6 +12,7 @@
 #include <LibraryIndexFile.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Txt.h>
 #include <Utf8.h>
 #include <Xtc.h>
 
@@ -144,6 +145,14 @@ void HomeActivity::resolveGridCoverPaths() {
 void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
   if (!book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str()))
     return;
+
+  const auto showLoadingOnce = [&] {
+    if (showingLoading) return;
+    showingLoading = true;
+    popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+    GUI.fillPopupProgress(renderer, popupRect, 0);
+  };
+
   // Only one parser lives at a time; EPUB/XTC objects exceed the stack budget.
   if (FsHelpers::hasReflowableBookExtension(book.path)) {
     auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
@@ -170,11 +179,16 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     }
 #endif
     if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
-    if (!showingLoading) {
-      showingLoading = true;
-      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
-      GUI.fillPopupProgress(renderer, popupRect, 0);
+
+    // A text book without a companion cover has nothing to generate; skip the
+    // popup (upstream #4600). Generation re-probes the companion so it can
+    // appear after the cache was built.
+    if (Txt::isTxtOrMd(book.path) && Txt::findCompanionCoverImage(book.path).empty()) {
+      book.coverBmpPath.clear();
+      return;
     }
+
+    showLoadingOnce();
     if (epub->generateThumbBmpFromSource(height, homeSleepCoverCropped())) {
       // Adopt the template the generation actually produced (combined cover
       // cache on PSRAM builds, legacy thumb otherwise) so the exists check
@@ -190,13 +204,9 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     }
     book.coverBmpPath = xtc->getThumbBmpPath();
     if (Storage.exists(xtc->getThumbBmpPath(height).c_str())) return;
-    if (!showingLoading) {
-      showingLoading = true;
-      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
-      GUI.fillPopupProgress(renderer, popupRect, 0);
-    }
-    if (xtc->load() && xtc->generateThumbBmp(height)) {
-      return;
+    if (xtc->load()) {
+      showLoadingOnce();
+      if (xtc->generateThumbBmp(height)) return;
     }
   }
   book.coverBmpPath.clear();

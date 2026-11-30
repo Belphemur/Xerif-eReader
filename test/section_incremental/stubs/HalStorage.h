@@ -18,6 +18,14 @@
 #include <map>
 #include <string>
 
+// Device oflag bits used by Epub's missing-cover marker (upstream #4600).
+#ifndef O_WRONLY
+inline constexpr int O_WRONLY = 0x01;
+#endif
+#ifndef O_CREAT
+inline constexpr int O_CREAT = 0x10;
+#endif
+
 // Test control: path -> mtime used by HalFile::modificationTime(). Paths not
 // in the map report the default constant so existing tests stay deterministic.
 inline std::map<std::string, uint32_t>& stubMtimes() {
@@ -103,6 +111,14 @@ class HalStorage {
   static HalStorage& getInstance() {
     static HalStorage instance;
     return instance;
+  }
+
+  // Device API surface: returns an owned handle rather than filling an
+  // out-param. Creating the marker only needs an empty file.
+  HalFile open(const char* path, const int flags = 0) {
+    HalFile file;
+    file.open(path, (flags & O_CREAT) ? "wb" : "rb");
+    return file;
   }
 
   bool openFileForRead(const char*, const char* path, HalFile& file) { return file.open(path, "rb"); }
