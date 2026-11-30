@@ -1,8 +1,7 @@
 #pragma once
 
-#include <optional>
-
 #include <atomic>
+#include <optional>
 
 #include "EpdFont.h"
 
