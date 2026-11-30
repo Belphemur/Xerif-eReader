@@ -950,7 +950,9 @@ TEST(TtfUiFontTest, FaultsMonoGlyphsThroughMissSeam) {
   // table — the coverageHandler answers hasGlyph).
   EXPECT_TRUE(ui.family().hasCodepoint('A', EpdFontFamily::REGULAR));
 
-  const EpdGlyph* glyph = ui.family().getGlyph('A', EpdFontFamily::REGULAR);
+  EpdGlyph scratch;
+  GlyphBitmapSource source;
+  const EpdGlyph* glyph = ui.family().getGlyph('A', scratch, EpdFontFamily::REGULAR, &source);
   ASSERT_NE(glyph, nullptr);
   EXPECT_GT(glyph->width, 0);
   EXPECT_GT(glyph->height, 0);
@@ -970,7 +972,9 @@ TEST(TtfUiFontTest, FaultsMonoGlyphsThroughMissSeam) {
   // Ring wrap: more misses than kRingSlots must not crash and must still
   // serve valid glyphs (eviction contract).
   for (uint32_t cp = 0x4E00; cp < 0x4E00 + 24; ++cp) {
-    const EpdGlyph* g = ui.family().getGlyph(cp, EpdFontFamily::REGULAR);
+    EpdGlyph ringScratch;
+    GlyphBitmapSource ringSource;
+    const EpdGlyph* g = ui.family().getGlyph(cp, ringScratch, EpdFontFamily::REGULAR, &ringSource);
     ASSERT_NE(g, nullptr) << "cp " << cp;
   }
   ui.end();
@@ -986,7 +990,9 @@ TEST(TtfUiFontTest, SpaceAdvancesWithoutBitmap) {
   const uint8_t slotFaceIdx[4] = {0, 0, 0, 0};
   freeink::book::TtfUiFont ui;
   ASSERT_TRUE(ui.begin(slotBytes, slotSizes, slotFaceIdx, 10));
-  const EpdGlyph* g = ui.family().getGlyph(' ', EpdFontFamily::REGULAR);
+  EpdGlyph scratch;
+  GlyphBitmapSource source;
+  const EpdGlyph* g = ui.family().getGlyph(' ', scratch, EpdFontFamily::REGULAR, &source);
   ASSERT_NE(g, nullptr);
   EXPECT_EQ(g->width, 0);
   EXPECT_EQ(g->height, 0);
