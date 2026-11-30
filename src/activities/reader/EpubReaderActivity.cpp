@@ -3522,6 +3522,7 @@ void EpubReaderActivity::renderBook() {
     // backs panel->toolbar restores (any previous copy is stale).
     discardOverlayPage();
     overlayPageStored = renderer.storeBwBuffer();
+    ++overlayPaintsAfterRender;
     renderOverlay();
     // An open option picker rides on top of the freshly drawn panel.
     if (overlayPopup.isActive()) overlayPopup.render(renderer);
@@ -3606,7 +3607,10 @@ void EpubReaderActivity::finishTtfPageRender() {
   if (overlay != Overlay::None && usesToolbarMenu()) {
     // The page just re-rendered under the overlay: refresh the snapshot that
     // backs panel->toolbar restores (any previous copy is stale).
-    LOG_DBG("GRS", "ttf finish: overlay FAST after gray cleanup overlay=%d", static_cast<int>(overlay));
+    LOG_DBG("GRS", "ttf finish: overlay FAST after gray cleanup overlay=%d", static_cast<int>(overlay.load()));
+    // Fork-only TTF render pass: same render-task paint as renderBook()'s, so
+    // openOverlay() must see it when it opens during this pass (#4584).
+    ++overlayPaintsAfterRender;
     if (renderer.hasFrameBuffer()) {
       if (overlayPageStored) {
         renderer.discardStoredBwBuffer();
@@ -7111,7 +7115,7 @@ void EpubReaderActivity::retryDeferredOverlayPush() {
 void EpubReaderActivity::openOverlay(Overlay target) {
   mappedInput.resetHomeButtonInput();
   const Overlay previous = overlay;
-  overlay = target;
+  const uint32_t paintsBefore = overlayPaintsAfterRender.load();
   if (!toolbarUi) toolbarUi = std::make_unique<ReaderToolbarUi>(renderer);
   if (previous == Overlay::None) toolbarUi->begin();
 #if defined(CROSSPOINT_TTF_READER)
@@ -7145,6 +7149,10 @@ void EpubReaderActivity::openOverlay(Overlay target) {
       break;
   }
   panelHoldJumped = false;
+  // Publish the overlay only now that its state is set up: the render task
+  // paints it as soon as it sees it open, and the early return below trusts
+  // that paint.
+  overlay = target;
 
   // The page is already on screen and still in the framebuffer, so paint the
   // chrome straight onto it and push one refresh. requestUpdate() would
@@ -7171,6 +7179,13 @@ void EpubReaderActivity::openOverlay(Overlay target) {
     // the loop task at the same time interleaves the two frames.
     RenderLock lock;
     settleOverlayRefresh();
+    if (previous == Overlay::None && overlayPaintsAfterRender.load() != paintsBefore) {
+      // A page render was in flight: renderBook() finished it while this waited
+      // for the lock, saw the overlay open, snapshotted the clean page and
+      // painted the chrome. Doing it again here would snapshot the page with
+      // the chrome on it and push a second refresh.
+      return;
+    }
     if (previous == Overlay::None) {
       // Snapshot the clean page so stepping back from a panel to the toolbar
       // (and closing, where supported) can restore it without a re-render.
@@ -7186,7 +7201,7 @@ void EpubReaderActivity::openOverlay(Overlay target) {
     }
     renderOverlay();
 #if defined(CROSSPOINT_TTF_READER)
-    LOG_DBG("ERS", "overlay rendered=%d uiReady=%d", static_cast<int>(overlay), toolbarUi->routingReady());
+    LOG_DBG("ERS", "overlay rendered=%d uiReady=%d", static_cast<int>(overlay.load()), toolbarUi->routingReady());
     memSentinelCheck("overlay render");
     LOG_DBG("ERS", "overlay mem: HeapFree=%u HeapMin=%u MaxAlloc=%u PSRAMFree=%u loopStackHW=%u",
             static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMinFreeHeap()),
@@ -7380,7 +7395,7 @@ void EpubReaderActivity::handleOverlayInput() {
   const auto routed = toolbarUi->route(mappedInput);
 #if defined(CROSSPOINT_TTF_READER)
   if (routed.routed) {
-    LOG_DBG("ERS", "overlay=%d uiReady=%d routed event=%d value=%d", static_cast<int>(overlay),
+    LOG_DBG("ERS", "overlay=%d uiReady=%d routed event=%d value=%d", static_cast<int>(overlay.load()),
             toolbarUi->routingReady(), static_cast<int>(routed.event), routed.value);
   }
 #endif
