@@ -105,7 +105,14 @@ std::unique_ptr<ContentDecryptor> openProtectedBook(const std::string& epubPath,
 
   // The reader's ZIP lookup scans without retaining a directory index.
   size_t manifestSize = 0;
-  if (!ZipFile(epubPath).getInflatedFileSize("META-INF/encryption.xml", &manifestSize)) return nullptr;
+  const bool manifestFound = ZipFile(epubPath).getInflatedFileSize("META-INF/encryption.xml", &manifestSize);
+#if LOG_LEVEL >= 2
+  if (!manifestFound) {
+    LOG_ERR("CPRO", "encryption.xml probe failed (dev diag; unencrypted books exit silently here): path=%s",
+            epubPath.c_str());
+  }
+#endif
+  if (!manifestFound) return nullptr;
   {
     EncryptionManifestProbe manifest;
     if (!manifest.setup() || !ZipFile(epubPath).readFileToStream("META-INF/encryption.xml", manifest, 512) ||

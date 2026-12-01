@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 
 // Profiling counters.
@@ -39,6 +40,22 @@ uint32_t readLe32(const uint8_t* bytes) {
   memcpy(&value, bytes, sizeof(value));
   return value;
 }
+
+#if LOG_LEVEL >= 2
+// Logs the EOF bytes the scan actually saw, with absolute file offsets.
+void logEocdTail(const uint8_t* bytes, size_t length, uint64_t firstOffset) {
+  constexpr size_t BYTES_PER_LINE = 32;
+  char line[128];
+  for (size_t base = 0; base < length; base += BYTES_PER_LINE) {
+    const size_t count = std::min(BYTES_PER_LINE, length - base);
+    int len = snprintf(line, sizeof(line), "%llu:", static_cast<unsigned long long>(firstOffset + base));
+    for (size_t i = 0; i < count; ++i) {
+      len += snprintf(line + len, sizeof(line) - static_cast<size_t>(len), " %02x", bytes[base + i]);
+    }
+    LOG_ERR("ZIP", "EOCD tail: %s", line);
+  }
+}
+#endif
 
 // RAII zip: opens the zip if not already open, closes on destruction only if
 // it performed the open.  Removes the wasOpen/close boilerplate from every method.
@@ -277,6 +294,9 @@ bool ZipFile::loadZipDetails() {
   if (!zip) return false;
 
   const size_t fileSize = file.size();
+#if LOG_LEVEL >= 2
+  LOG_ERR("ZIP", "EOCD scan: path=%s fileSize=%zu", filePath.c_str(), fileSize);
+#endif
   if (fileSize < 22) {
     LOG_ERR("ZIP", "File too small to be a valid zip");
     return false;  // Minimum EOCD size is 22 bytes
@@ -292,7 +312,17 @@ bool ZipFile::loadZipDetails() {
   }
 
   file.seek(fileSize - scanRange);
-  file.read(buffer, scanRange);
+  const int got = file.read(buffer, scanRange);
+#if LOG_LEVEL >= 2
+  const size_t readBytes = got > 0 ? static_cast<size_t>(got) : 0;
+  if (got < scanRange) {
+    LOG_ERR("ZIP", "short tail read: got %zu of %d", readBytes, scanRange);
+  }
+  LOG_ERR("ZIP", "tail read state: available=%d position=%zu expectedPosition=%llu", file.available(), file.position(),
+          static_cast<unsigned long long>(fileSize - scanRange + readBytes));
+#else
+  (void)got;
+#endif
 
   // Scan backwards for the signature
   int foundOffset = -1;
@@ -306,6 +336,14 @@ bool ZipFile::loadZipDetails() {
 
   if (foundOffset == -1) {
     LOG_ERR("ZIP", "EOCD signature not found in zip file");
+#if LOG_LEVEL >= 2
+    constexpr size_t HEXDUMP_BYTES = 64;
+    const size_t tailBytes = std::min(std::min(readBytes, static_cast<size_t>(scanRange)), HEXDUMP_BYTES);
+    if (tailBytes != 0) {
+      logEocdTail(buffer + readBytes - tailBytes, tailBytes,
+                  static_cast<uint64_t>(fileSize) - scanRange + readBytes - tailBytes);
+    }
+#endif
     free(buffer);
     return false;
   }
