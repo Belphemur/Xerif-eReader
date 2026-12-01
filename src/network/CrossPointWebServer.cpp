@@ -767,7 +767,7 @@ void CrossPointWebServer::handleStatus() const {
 #ifdef CROSSPOINT_VECTOR_FONTS
   doc["embeddedFonts"] = CROSSPOINT_VECTOR_FONTS != 0;
 #else
-  doc["embeddedFonts"] = 0;
+  doc["embeddedFonts"] = false;
 #endif
   // ?plugin=<name> adds a stable device ID for that plugin: sha256(secret ||
   // name). Not reversible to any hardware ID, and different per plugin.

@@ -5705,6 +5705,7 @@ void EpubReaderActivity::updateFibpWorker(const uint32_t generation, const freei
     snprintf(ctx.cacheDir, sizeof(ctx.cacheDir), "%s/ficache", epub->getCachePath().c_str());
     snprintf(ctx.familyName, sizeof(ctx.familyName), "%s", family);
     ctx.spineCount = static_cast<uint16_t>(epub->getSpineItemsCount());
+    ctx.decryptor = epub->protectionDecryptor();
     ctx.generation = generation;
     ctx.layout = params;  // scalar fields used; the worker re-binds pointers
     fibpBegun_ = fibpWorker_->begin(ctx);

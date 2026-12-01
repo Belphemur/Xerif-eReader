@@ -71,15 +71,25 @@ class SdByteSource : public ByteSource {
   mutable HalFile file_;
 };
 
+void wipeBytes(uint8_t* p, size_t len) {
+  volatile uint8_t* out = p;
+  while (len-- != 0) *out++ = 0;
+}
+
 struct RegionCollector {
   ProtectedBook::CipherRegion* out;
   size_t capacity;
   size_t used = 0;
+  bool overflow = false;
 };
 
 void collectCipherRegion(void* ctx, const ProtectedBook::CipherRegion& region) {
   auto* collector = static_cast<RegionCollector*>(ctx);
-  if (collector->used < collector->capacity) collector->out[collector->used++] = region;
+  if (collector->used < collector->capacity) {
+    collector->out[collector->used++] = region;
+  } else {
+    collector->overflow = true;
+  }
 }
 
 // Adapts an opened ProtectedBook to the reader-facing access interface and
@@ -96,6 +106,7 @@ class ProtectedBookDecryptor : public ContentDecryptor {
         regionCount_(regionCount) {
     std::memcpy(key_, key, keyLen);
   }
+  ~ProtectedBookDecryptor() override { wipeBytes(key_, sizeof(key_)); }
 
   bool isEncrypted(const std::string& itemPath) const override { return book_->isEncrypted(itemPath); }
 
@@ -127,10 +138,35 @@ class ProtectedBookDecryptor : public ContentDecryptor {
   // only the last 16 bytes of the blob carry padding the engine ignores.
   bool decryptBytes(uint64_t offset, uint32_t len, uint8_t* buf) {
     if (buf == nullptr || len == 0) return true;
+#if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
+    constexpr uint32_t kChunk = 512;
+#else
+    constexpr uint32_t kChunk = 2048;
+#endif
+    static_assert(kChunk % 16 == 0, "CBC chunks must contain whole AES blocks");
+    uint8_t scratch[16 + kChunk * 2];  // IV | ciphertext | plaintext; one AES setup per chunk
     std::lock_guard<std::mutex> lock(ioMux_);
     if (!source_.ensureOpen()) return false;
     const uint64_t end = offset + len;
-    for (size_t i = 0; i < regionCount_; ++i) {
+
+    // regions_ is sorted by ivOffset. Start at the last region whose IV is
+    // before the window (which may still overlap it), then stop at the first
+    // region beyond it — no linear walk over earlier books' entries.
+    size_t i = 0;
+    {
+      size_t lo = 0;
+      size_t hi = regionCount_;
+      while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (regions_[mid].ivOffset < offset) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      i = lo > 0 ? lo - 1 : 0;
+    }
+    for (; i < regionCount_; ++i) {
       const auto& region = regions_[i];
       const uint64_t plainStart = region.ivOffset;
       const uint64_t plainEnd = plainStart + region.cipherBytes;
@@ -138,23 +174,38 @@ class ProtectedBookDecryptor : public ContentDecryptor {
       if (plainStart >= end) break;
       uint64_t block = plainStart;
       if (offset > plainStart) block += ((offset - plainStart) / 16) * 16;
-      for (; block < plainEnd && block < end; block += 16) {
-        uint8_t iv[16];
-        uint8_t cipher[16];
-        uint8_t plain[16];
-        if (source_.readAt(block, iv, sizeof(iv)) != 16 || source_.readAt(block + 16, cipher, sizeof(cipher)) != 16) {
-          LOG_ERR("CPRO", "Byte decrypt read failed at %llu", static_cast<unsigned long long>(block));
-          return false;
+      while (block < plainEnd && block < end) {
+        // Decrypted bytes map back to source positions starting at `block`;
+        // the raw ciphertext they came from starts 16 bytes later.
+        const uint64_t cipherAvail = plainEnd - block;
+        const uint64_t need = std::min<uint64_t>(end, plainEnd) - block;
+        uint32_t chunk = static_cast<uint32_t>(((need + 15) / 16) * 16);
+        if (chunk > kChunk) chunk = kChunk;
+        if (chunk > cipherAvail) chunk = static_cast<uint32_t>(cipherAvail);
+        if (chunk == 0) break;
+        uint32_t got = 0;
+        while (got < 16 + chunk) {
+          const int32_t n = source_.readAt(block + got, scratch + got, 16 + chunk - got);
+          if (n <= 0) {
+            LOG_ERR("CPRO", "Byte decrypt read failed at %llu", static_cast<unsigned long long>(block));
+            return false;
+          }
+          got += static_cast<uint32_t>(n);
         }
-        const bool ok = region.aes256 ? crypto().aes256CbcDecrypt(key_, iv, cipher, sizeof(cipher), plain)
-                                      : crypto().aes128CbcDecrypt(key_, iv, cipher, sizeof(cipher), plain);
+        uint8_t* plain = scratch + 16 + kChunk;
+        const bool ok = region.aes256 ? crypto().aes256CbcDecrypt(key_, scratch, scratch + 16, chunk, plain)
+                                      : crypto().aes128CbcDecrypt(key_, scratch, scratch + 16, chunk, plain);
         if (!ok) {
           LOG_ERR("CPRO", "Byte decrypt failed at %llu", static_cast<unsigned long long>(block));
           return false;
         }
-        const uint64_t from = block > offset ? block : offset;
-        const uint64_t to = block + 16 < end ? block + 16 : end;
-        std::memcpy(buf + (from - offset), plain + (from - block), static_cast<size_t>(to - from));
+        const uint64_t from = std::max<uint64_t>(offset, block);
+        const uint64_t to = std::min<uint64_t>(end, block + chunk);
+        if (from < to) {
+          std::memcpy(buf + static_cast<size_t>(from - offset), plain + static_cast<size_t>(from - block),
+                      static_cast<size_t>(to - from));
+        }
+        block += chunk;
       }
     }
     return true;
@@ -227,7 +278,12 @@ std::unique_ptr<ContentDecryptor> openProtectedBook(const std::string& epubPath,
   // this read path; let the reader open it normally.
   if (!book->isProtected()) return nullptr;
 
-  uint8_t key[bookkey::MAX_KEY_LEN];
+  uint8_t key[bookkey::MAX_KEY_LEN] = {};
+  struct KeyWipe {
+    uint8_t* key;
+    size_t len;
+    ~KeyWipe() { wipeBytes(key, len); }
+  } keyWipe{key, sizeof(key)};
   int64_t expiresAt = 0;
   const size_t keyLen = bookkey::read(epubPath, key, &expiresAt);
   if (keyLen == 0) {
@@ -269,7 +325,8 @@ std::unique_ptr<ContentDecryptor> openProtectedBook(const std::string& epubPath,
     return nullptr;
   }
   RegionCollector collector{regions.get(), regionCount, 0};
-  if (!book->enumerateCipherRegions(source, collectCipherRegion, &collector) || collector.used != regionCount) {
+  if (!book->enumerateCipherRegions(source, collectCipherRegion, &collector) || collector.overflow ||
+      collector.used != regionCount) {
     LOG_ERR("CPRO", "Cannot map encrypted byte ranges");
     err = "cannot map protected content";
     return nullptr;

@@ -316,7 +316,7 @@ bool ZipFile::loadZipDetails() {
 #if LOG_LEVEL >= 2
   const size_t readBytes = got > 0 ? static_cast<size_t>(got) : 0;
   if (got < scanRange) {
-    LOG_ERR("ZIP", "short tail read: got %zu of %d", readBytes, scanRange);
+    LOG_ERR("ZIP", "short tail read: got %d of %d", got, scanRange);
   }
   LOG_ERR("ZIP", "tail read state: available=%d position=%zu expectedPosition=%llu", file.available(), file.position(),
           static_cast<unsigned long long>(fileSize - scanRange + readBytes));

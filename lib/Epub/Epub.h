@@ -42,7 +42,9 @@ class Epub {
   std::vector<std::string> cssFiles;
   // Optional encrypted-entry accessor. Entries are decoded in memory and stay
   // encrypted at rest. Null when the accessor is not needed or unavailable.
-  std::unique_ptr<freeink::content::ContentDecryptor> decryptor;
+  // Shared with the FIBP worker: its callback ctx must outlive a wedged
+  // worker that was intentionally released alive at teardown.
+  std::shared_ptr<freeink::content::ContentDecryptor> decryptor;
   // User-presentable reason the encrypted-entry accessor could not be opened.
   std::string protectionError;
   // Set by the thumb/cover generate calls (see lastThumbTemplate()).
@@ -79,6 +81,8 @@ class Epub {
     return decryptor ? decryptor->byteDecryptFn() : nullptr;
   }
   void* protectionByteContext() const { return decryptor ? decryptor->byteDecryptContext() : nullptr; }
+  // Shared owner for background readers; null for plain books.
+  std::shared_ptr<freeink::content::ContentDecryptor> protectionDecryptor() const { return decryptor; }
   const std::string& getTitle() const;
   const std::string& getAuthor() const;
   const std::string& getLanguage() const;
