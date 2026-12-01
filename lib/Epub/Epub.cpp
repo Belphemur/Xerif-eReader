@@ -1274,9 +1274,33 @@ std::string Epub::getThumbBmpPath(const bool sleepCoverCropped) const {
 std::string Epub::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
 
 bool Epub::generateThumbBmp(const int height, const bool sleepCoverCropped) const {
-  // Already generated, return true
+  // Already generated, return true. A book opened with cached metadata may
+  // have been handed the combined-cache template, so report the shape that
+  // actually exists rather than leaving the caller with an unresolvable path.
   if (Storage.exists(getThumbBmpPath(height).c_str())) {
-    return true;
+    lastThumbTemplate_ = cachePath + "/thumb_[HEIGHT].bmp";
+    bool regenerate = false;
+#if defined(BOARD_HAS_PSRAM)
+    // A legacy CP 2.0 cache has only thumb_<h>.bmp. If the cover art can
+    // produce a combined cache and that file is missing, regenerate so the
+    // template handed out on book open resolves to a real file.
+    if (bookMetadataCache && bookMetadataCache->isLoaded()) {
+      const auto& href = bookMetadataCache->coreMetadata.coverItemHref;
+      if (FsHelpers::hasJpgExtension(href) || FsHelpers::hasPngExtension(href)) {
+        const std::string combinedPath = getCoverCachePath(height, sleepCoverCropped);
+        if (!combinedPath.empty() &&
+            imagebake::coverBitmapIsValid(combinedPath.c_str(), height, imagebake::CoverSection::Thumb)) {
+          lastThumbTemplate_ = getCoverCacheTemplate(sleepCoverCropped);
+        } else {
+          regenerate = true;
+        }
+      }
+    }
+#endif
+    if (!regenerate) return true;
+    // The generation below publishes its own template on success; do not
+    // leave a stale one behind if it fails.
+    lastThumbTemplate_.clear();
   }
 
   if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
@@ -1288,7 +1312,10 @@ bool Epub::generateThumbBmp(const int height, const bool sleepCoverCropped) cons
 }
 
 bool Epub::generateThumbBmpFromSource(const int height, const bool sleepCoverCropped) {
-  if (Storage.exists(getThumbBmpPath(height).c_str())) return true;
+  if (Storage.exists(getThumbBmpPath(height).c_str())) {
+    lastThumbTemplate_ = cachePath + "/thumb_[HEIGHT].bmp";
+    return true;
+  }
   if (Txt::isTxtOrMd(filepath)) {
     std::string companionCover = Txt::findCompanionCoverImage(filepath);
     if (companionCover.empty()) return false;
