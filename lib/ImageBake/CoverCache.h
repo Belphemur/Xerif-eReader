@@ -5,7 +5,7 @@
 // sections, killing today's double decode (generateCoverBmp +
 // generateThumbBmp each decode independently):
 //
-//   [CacheIdentity: magic 'C','P', revision letter 'c', u32 hash32]  (11 B)
+//   [CacheIdentity: magic 'C','P', revision letter 'd', u32 hash32]  (11 B)
 //   [section directory: {u32 offset, u32 length, u16 w, u16 h} x 2]  (24 B)
 //   [section 0: 1-bit thumb payload — self-contained BMP bytes]
 //   [section 1: 2-bit full-cover payload — self-contained BMP bytes]
@@ -37,7 +37,7 @@ namespace imagebake {
 
 // Revision letter for the combined cover cache: bump when a section bake
 // changes so every stale file fails the identity check at open.
-inline constexpr char kCoverCacheLetter = 'c';
+inline constexpr char kCoverCacheLetter = 'd';
 
 // Section directory: {u32 offset, u32 length, u16 w, u16 h} per entry,
 // little-endian, written after the CacheIdentity header.
