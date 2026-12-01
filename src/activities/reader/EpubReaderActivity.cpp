@@ -966,7 +966,10 @@ bool EpubReaderActivity::loadBook() {
              : nullptr;
   if (ttf_) {
     const std::string ttfCacheDir = epub->getCachePath() + "/ficache";
-    if (!ttf_->open(bookPath.c_str(), ttfCacheDir.c_str())) {
+    // The decrypt callback ctx is owned by epub; ttf_ is torn down first
+    // (onExit and the destructor both reset it before epub).
+    if (!ttf_->open(bookPath.c_str(), ttfCacheDir.c_str(), epub->protectionByteDecrypt(),
+                    epub->protectionByteContext())) {
       LOG_ERR("ERS", "TTF runtime open failed — using legacy reader path");
       ttf_.reset();
     } else {

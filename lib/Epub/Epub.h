@@ -73,6 +73,12 @@ class Epub {
   const std::string& getPath() const;
   // Empty unless the encrypted-entry accessor failed to open.
   const std::string& getProtectionError() const { return protectionError; }
+  // Byte-level view of the same protected book for the TTF BookSource adapter.
+  // Both pointers are null for plain books and stay valid while this Epub lives.
+  freeink::content::ContentByteDecryptFn protectionByteDecrypt() const {
+    return decryptor ? decryptor->byteDecryptFn() : nullptr;
+  }
+  void* protectionByteContext() const { return decryptor ? decryptor->byteDecryptContext() : nullptr; }
   const std::string& getTitle() const;
   const std::string& getAuthor() const;
   const std::string& getLanguage() const;

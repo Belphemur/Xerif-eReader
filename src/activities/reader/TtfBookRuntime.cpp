@@ -79,7 +79,8 @@ void TtfBookRuntime::releaseArenas() {
   prefetchArena_ = Arena{};
 }
 
-bool TtfBookRuntime::open(const char* epubPath, const char* cacheDir) {
+bool TtfBookRuntime::open(const char* epubPath, const char* cacheDir,
+                          const freeink::content::ContentByteDecryptFn decrypt, void* decryptCtx) {
   close();
   bookSource_ = SdCardBookSource(epubPath);
   cacheStorage_ = SdCardCacheStorage(cacheDir);
@@ -88,12 +89,20 @@ bool TtfBookRuntime::open(const char* epubPath, const char* cacheDir) {
     LOG_ERR("TTFB", "Cannot open book source: %s", epubPath);
     return false;
   }
+  if (decrypt != nullptr) {
+    decryptingSource_ = makeUniqueNoThrow<DecryptingBookSource>(bookSource_, decrypt, decryptCtx);
+    if (!decryptingSource_) {
+      LOG_ERR("TTFB", "OOM: decrypting book source");
+      return false;
+    }
+  }
   if (!ensureArenas()) return false;
+  BookSource& source = activeSource();
 
   if (!cacheStorage_.exists(BookCatalog::kCatalogName)) {
     scratch_.reset();
     parseArena_.reset();
-    const BookStatus st = BookCatalog::build(bookSource_, cacheStorage_, scratch_, &parseArena_);
+    const BookStatus st = BookCatalog::build(source, cacheStorage_, scratch_, &parseArena_);
     if (st != BookStatus::Ok) {
       LOG_ERR("TTFB", "Catalog build failed: %s", bookStatusName(st));
       LOG_DBG("TTFB", "scratch highWater=%u failedAllocSize=%u", static_cast<unsigned>(scratch_.highWater()),
@@ -106,10 +115,10 @@ bool TtfBookRuntime::open(const char* epubPath, const char* cacheDir) {
 
   bookArena_ = Arena(bookArenaBytes_.get(), kBookArenaBytes);
   scratch_.reset();
-  BookStatus st = catalog_.open(bookSource_, cacheStorage_, bookArena_, scratch_);
+  BookStatus st = catalog_.open(source, cacheStorage_, bookArena_, scratch_);
   if (st == BookStatus::Stale) {
     LOG_DBG("TTFB", "Catalog stale, rebuilding");
-    BookStatus bst = BookCatalog::build(bookSource_, cacheStorage_, scratch_, &parseArena_);
+    BookStatus bst = BookCatalog::build(source, cacheStorage_, scratch_, &parseArena_);
     scratch_.reset();
     if (bst != BookStatus::Ok) {
       LOG_ERR("TTFB", "Catalog rebuild failed: %s", bookStatusName(bst));
@@ -117,7 +126,7 @@ bool TtfBookRuntime::open(const char* epubPath, const char* cacheDir) {
     }
     bookArena_ = Arena(bookArenaBytes_.get(), kBookArenaBytes);
     scratch_.reset();
-    st = catalog_.open(bookSource_, cacheStorage_, bookArena_, scratch_);
+    st = catalog_.open(source, cacheStorage_, bookArena_, scratch_);
   }
   if (st != BookStatus::Ok) {
     LOG_ERR("TTFB", "Catalog open failed: %s", bookStatusName(st));
@@ -136,6 +145,7 @@ void TtfBookRuntime::close() {
   dropPrefetch();
   decodeEpub_ = nullptr;  // reader tears down its Epub with the same lifecycle
   catalog_ = BookCatalog{};
+  decryptingSource_.reset();
   bookSource_ = SdCardBookSource{};
   cacheStorage_ = SdCardCacheStorage{};
   releaseArenas();
@@ -257,8 +267,9 @@ BookStatus TtfBookRuntime::beginChapterSession(const uint16_t spineIndex, const 
       prescanArena_ = Arena(prescanBytes_.get(), kPrescanBytes);
     }
   }
-  st = session_.begin(bookSource_, &catalog_.zip(), bookSource_, entry, spineHref_, params, scratch_, writer_,
-                      &parseArena_, prescanBytes_ ? &prescanArena_ : nullptr);
+  BookSource& source = activeSource();
+  st = session_.begin(source, &catalog_.zip(), source, entry, spineHref_, params, scratch_, writer_, &parseArena_,
+                      prescanBytes_ ? &prescanArena_ : nullptr);
   prescanBytes_.reset();  // transient: freed right after begin() returns
   prescanArena_ = Arena{};
   if (st != BookStatus::Ok) {
@@ -393,8 +404,8 @@ BookStatus TtfBookRuntime::quickLayoutPage(const uint16_t spineIndex, const Layo
 
   scratch_.reset();
   parseArena_.reset();
-  st = ChapterLayout::layout(bookSource_, catalog_.zip(), entry, spineHref_, params, scratch_, sink, nullptr, nullptr,
-                             &parseArena_);
+  st = ChapterLayout::layout(activeSource(), catalog_.zip(), entry, spineHref_, params, scratch_, sink, nullptr,
+                             nullptr, &parseArena_);
   // The quick pass is transient by contract; release its marks even if the
   // engine returned a failure so the next page read starts from clean arenas.
   scratch_.reset();

@@ -671,8 +671,9 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
     return false;
   }
 
-  // Keep size lookups and reads on the same open archive. Protected
-  // entries still go through the content decryptor.
+  // Keep size lookups and reads on the same open archive. For encrypted
+  // books the shared raw ZipFile stays closed: OPF/TOC/CSS and item reads
+  // go through the same decryptor that supplies the TTF byte callback.
   ZipFile zip(filepath);
   ZipFile* sharedZip = !decryptor && zip.open() ? &zip : nullptr;
 

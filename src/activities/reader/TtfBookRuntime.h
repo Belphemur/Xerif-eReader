@@ -23,7 +23,9 @@
 
 #include <BookCatalog.h>
 #include <BookStorage.h>
+#include <ContentProtection.h>
 #include <CrossPointSettings.h>
+#include <DecryptingBookSource.h>
 #include <Memory.h>
 #include <cache/PageCache.h>
 #include <layout/ChapterLayout.h>
@@ -58,13 +60,15 @@ class TtfBookRuntime : public ChapterIndexTarget {
   TtfBookRuntime& operator=(const TtfBookRuntime&) = delete;
 
   // Opens the EPUB as a BookSource and the book catalog (build once, Stale →
-  // rebuild). cacheDir is "<book cache path>/ficache".
-  bool open(const char* epubPath, const char* cacheDir);
+  // rebuild). cacheDir is "<book cache path>/ficache". A decrypt callback is
+  // supplied only for encrypted books; plain books keep the raw source.
+  bool open(const char* epubPath, const char* cacheDir, freeink::content::ContentByteDecryptFn decrypt = nullptr,
+            void* decryptCtx = nullptr);
   void close();
   bool isOpen() const { return catalog_.isOpen(); }
   const BookCatalog& catalog() const { return catalog_; }
   // The open book container (image decoding reaches the whole zip).
-  SdCardBookSource& source() { return bookSource_; }
+  BookSource& source() { return activeSource(); }
 
   // ---- serving: current chapter pages (writer while building, reader after)
 
@@ -159,12 +163,16 @@ class TtfBookRuntime : public ChapterIndexTarget {
 
   // Ensures arena backings exist; false on PSRAM OOM (LOG_ERR with sizes).
   bool ensureArenas();
+  BookSource& activeSource() { return decryptingSource_ ? static_cast<BookSource&>(*decryptingSource_) : bookSource_; }
   // openChapterCache without the duration telemetry line.
   BookStatus openChapterCacheInner(uint16_t spineIndex, uint32_t generation);
   void resetBuildArenas();  // scratch + parse + prescan reset (session over)
   void releaseArenas();
 
   SdCardBookSource bookSource_;
+  // Declared after the raw source so it is destroyed first; its callback ctx
+  // belongs to the reader's Epub, which outlives this runtime.
+  std::unique_ptr<DecryptingBookSource> decryptingSource_;
   SdCardCacheStorage cacheStorage_;
   BookCatalog catalog_;
 
