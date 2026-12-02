@@ -23,8 +23,8 @@ constexpr size_t kStyleEnumPrefixBytes = 5;
 constexpr size_t kStyleLengthFieldCount = 12;
 constexpr size_t kStyleLengthBytes = sizeof(decltype(CssLength::value)) + sizeof(uint8_t);
 
-static_assert(std::is_same_v<CssParser::FontFaceVector::allocator_type, PoolAllocator<CssFontFace>>,
-              "@font-face storage must use the routed pool allocator");
+static_assert(std::is_same_v<CssParser::FontFaceVector::allocator_type, ReservedPoolAllocator<CssFontFace>>,
+              "@font-face storage must use the checked routed-pool allocator");
 
 class CssParserTest : public ::testing::Test {
  protected:
@@ -731,6 +731,19 @@ TEST_F(CssParserTest, CollectsFontFacesAndFontFamilies) {
   ASSERT_EQ(loaded.size(), 2u);
   EXPECT_EQ(loaded[1].href, faces[1].href);
   EXPECT_TRUE(loaded[1].bold && loaded[1].italic);
+}
+
+TEST_F(CssParserTest, FontFaceStorageUsesOneCheckedPoolBlock) {
+  constexpr size_t kCapacity = 32;
+  CssFontFace* block = PoolAllocator<CssFontFace>::tryAllocate(kCapacity);
+  ASSERT_NE(block, nullptr);
+
+  CssParser::FontFaceVector faces{ReservedPoolAllocator<CssFontFace>{block, kCapacity}};
+  faces.reserve(kCapacity);
+  EXPECT_EQ(faces.capacity(), kCapacity);
+  EXPECT_EQ(faces.get_allocator().reserved, nullptr);  // the checked block was consumed, not reallocated
+  faces.push_back(CssFontFace{});
+  EXPECT_EQ(faces.size(), 1u);
 }
 
 TEST_F(CssParserTest, RejectsFontFacePathsExceedingCacheLimit) {

@@ -70,7 +70,7 @@ class CssParser {
     Invalid,
   };
 
-  using FontFaceVector = std::vector<CssFontFace, PoolAllocator<CssFontFace>>;
+  using FontFaceVector = std::vector<CssFontFace, ReservedPoolAllocator<CssFontFace>>;
 
   // Bump when CSS cache format or rules change; section caches are invalidated when this changes
   static constexpr uint8_t CSS_CACHE_VERSION = 20;

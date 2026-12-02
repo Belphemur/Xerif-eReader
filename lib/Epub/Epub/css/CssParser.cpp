@@ -33,6 +33,23 @@ constexpr size_t MAX_FONT_FACE_HREF = 255;
 constexpr size_t SELECTOR_POOL_CAP = 32 * 1024;
 constexpr size_t MAX_UNIQUE_STYLES = 256;
 
+// Reserve the whole bounded face list from one checked pool block. The vector
+// then never grows, so a PSRAM exhaustion cannot reach an unchecked allocator.
+bool reserveFontFaceStorage(CssParser::FontFaceVector& faces) {
+  if (faces.capacity() >= MAX_FONT_FACES) return true;
+
+  CssFontFace* block = PoolAllocator<CssFontFace>::tryAllocate(MAX_FONT_FACES);
+  if (!block) {
+    LOG_ERR("CSS", "OOM: font faces (%zu bytes)", MAX_FONT_FACES * sizeof(CssFontFace));
+    return false;
+  }
+
+  CssParser::FontFaceVector checked{ReservedPoolAllocator<CssFontFace>{block, MAX_FONT_FACES}};
+  checked.reserve(MAX_FONT_FACES);
+  faces = std::move(checked);
+  return true;
+}
+
 // Maximum length for a single selector string
 // Prevents parsing of extremely long or malformed selectors
 constexpr size_t MAX_SELECTOR_LENGTH = 256;
@@ -1485,7 +1502,7 @@ void CssParser::parseFontFace(const std::string_view declBlock, const std::strin
         LOG_ERR("CSS", "Ignoring @font-face past %zu faces", MAX_FONT_FACES);
         return;
       }
-      if (fontFaces_.empty()) fontFaces_.reserve(8);
+      if (!reserveFontFaceStorage(fontFaces_)) return;
       face.href.reserve(baseDir.size() + url.size());
       face.href.assign(baseDir.data(), baseDir.size());
       face.href.append(url.data(), url.size());
@@ -1863,7 +1880,7 @@ bool CssParser::loadFontFaces(const std::string& cachePath, FontFaceVector& out)
       header[1] > MAX_FONT_FACES) {
     return false;
   }
-  out.reserve(header[1]);
+  if (!reserveFontFaceStorage(out)) return false;
   for (uint8_t i = 0; i < header[1]; ++i) {
     CssFontFace face;
     uint8_t flags = 0;
