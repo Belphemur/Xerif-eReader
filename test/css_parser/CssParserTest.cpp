@@ -6,6 +6,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "CssParser.h"
@@ -21,6 +22,9 @@ constexpr size_t kCacheHeaderBytes = sizeof(uint8_t) * 2 + sizeof(uint16_t);
 constexpr size_t kStyleEnumPrefixBytes = 5;
 constexpr size_t kStyleLengthFieldCount = 12;
 constexpr size_t kStyleLengthBytes = sizeof(decltype(CssLength::value)) + sizeof(uint8_t);
+
+static_assert(std::is_same_v<CssParser::FontFaceVector::allocator_type, PoolAllocator<CssFontFace>>,
+              "@font-face storage must use the routed pool allocator");
 
 class CssParserTest : public ::testing::Test {
  protected:
@@ -722,7 +726,7 @@ TEST_F(CssParserTest, CollectsFontFacesAndFontFamilies) {
   CssParser reader(cachePath());
   ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
   EXPECT_EQ(reader.resolveStyle("p", "end").fontFamily, faces[0].family);
-  std::vector<CssFontFace> loaded;
+  CssParser::FontFaceVector loaded;
   ASSERT_TRUE(CssParser::loadFontFaces(cachePath(), loaded));
   ASSERT_EQ(loaded.size(), 2u);
   EXPECT_EQ(loaded[1].href, faces[1].href);
@@ -748,7 +752,7 @@ TEST_F(CssParserTest, RejectsFontFacePathsExceedingCacheLimit) {
     EXPECT_EQ(faces.back().href, baseDir + "short.otf");
 
     ASSERT_TRUE(writer.saveFontFaces());
-    std::vector<CssFontFace> loaded;
+    CssParser::FontFaceVector loaded;
     ASSERT_TRUE(CssParser::loadFontFaces(cachePath(), loaded));
     ASSERT_EQ(loaded.size(), faces.size());
     for (size_t i = 0; i < faces.size(); ++i) {

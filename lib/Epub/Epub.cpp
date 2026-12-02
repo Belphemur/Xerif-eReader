@@ -349,13 +349,15 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     uint64_t contentKey = 0;
     size_t cssIndex = 0;
   };
-  std::unique_ptr<CssDedupEntry[]> dedupEntries;
+  std::unique_ptr<CssDedupEntry[], PoolDeleter> dedupEntries;
   if (cssFiles.size() > 1) {
-    dedupEntries = makeUniqueNoThrow<CssDedupEntry[]>(cssFiles.size());
+    auto bytes = poolMakeAlignedBytes(alignof(CssDedupEntry), cssFiles.size() * sizeof(CssDedupEntry));
+    dedupEntries.reset(reinterpret_cast<CssDedupEntry*>(bytes.release()));
   }
   if (dedupEntries) {
     for (size_t i = 0; i < cssFiles.size(); i++) {
       dedupEntries[i].pathHash = ZipFile::fnvHash64(cssFiles[i].data(), cssFiles[i].size());
+      dedupEntries[i].contentKey = 0;
       dedupEntries[i].cssIndex = i;
     }
     std::sort(dedupEntries.get(), dedupEntries.get() + cssFiles.size(),

@@ -14,6 +14,13 @@
 
 namespace {
 
+// Raw pool storage; each caller fills every element it later reads.
+template <typename T>
+std::unique_ptr<T[], PoolDeleter> makePoolArray(const size_t count) {
+  auto bytes = poolMakeAlignedBytes(alignof(T), count * sizeof(T));
+  return std::unique_ptr<T[], PoolDeleter>{reinterpret_cast<T*>(bytes.release())};
+}
+
 // Buffer size for reading CSS files
 constexpr size_t READ_BUFFER_SIZE = 512;
 
@@ -656,7 +663,7 @@ CssParser::PoolResult CssParser::ensureEntryCapacity(const size_t needed) {
   size_t capacity = entryCapacity_ ? entryCapacity_ * 2u : 32u;
   while (capacity < needed) capacity *= 2u;
   capacity = std::min(capacity, MAX_RULES);
-  auto grown = makeUniqueNoThrow<SelectorEntry[]>(capacity);
+  auto grown = makePoolArray<SelectorEntry>(capacity);
   if (!grown) {
     LOG_ERR("CSS", "OOM: selector index (%zu entries)", capacity);
     return PoolResult::OutOfMemory;
@@ -674,7 +681,7 @@ CssParser::PoolResult CssParser::ensureSelectorPoolCapacity(const size_t needed)
   size_t capacity = selectorPoolCapacity_ ? selectorPoolCapacity_ * 2u : 512u;
   while (capacity < needed) capacity *= 2u;
   capacity = std::min(capacity, SELECTOR_POOL_CAP);
-  auto grown = makeUniqueNoThrow<char[]>(capacity);
+  auto grown = makePoolArray<char>(capacity);
   if (!grown) {
     LOG_ERR("CSS", "OOM: selector pool (%zu bytes)", capacity);
     return PoolResult::OutOfMemory;
@@ -692,7 +699,7 @@ CssParser::PoolResult CssParser::ensureStyleCapacity(const size_t needed) {
   size_t capacity = styleCapacity_ ? styleCapacity_ * 2u : 16u;
   while (capacity < needed) capacity *= 2u;
   capacity = std::min(capacity, MAX_UNIQUE_STYLES);
-  auto grownStyles = makeUniqueNoThrow<CssStyle[]>(capacity);
+  auto grownStyles = makePoolArray<CssStyle>(capacity);
   if (!grownStyles) {
     LOG_ERR("CSS", "OOM: style pool (%zu styles)", capacity);
     return PoolResult::OutOfMemory;
@@ -1725,7 +1732,8 @@ bool CssParser::saveToCache(const bool complete) const {
   }
 
   // Preserve source order on reload; the bounded index can exceed the task's stack budget.
-  auto sourceOrder = entryCount_ > 0 ? makeUniqueNoThrow<uint16_t[]>(entryCount_) : nullptr;
+  std::unique_ptr<uint16_t[], PoolDeleter> sourceOrder;
+  if (entryCount_ > 0) sourceOrder = makePoolArray<uint16_t>(entryCount_);
   if (entryCount_ > 0 && !sourceOrder) {
     LOG_ERR("CSS", "OOM sorting CSS cache rules");
     return false;
@@ -1843,7 +1851,7 @@ bool CssParser::saveFontFaces() const {
   return true;
 }
 
-bool CssParser::loadFontFaces(const std::string& cachePath, std::vector<CssFontFace>& out) {
+bool CssParser::loadFontFaces(const std::string& cachePath, FontFaceVector& out) {
   out.clear();
   HalFile file;
   if (!Storage.exists((cachePath + fontFacesCache).c_str()) ||
@@ -1931,7 +1939,8 @@ CssParser::CacheLoadResult CssParser::loadFromCache() {
     return CacheLoadResult::Invalid;
   }
 
-  auto selectorBuffer = ruleCount > 0 ? makeUniqueNoThrow<char[]>(MAX_STORED_KEY_LENGTH) : nullptr;
+  std::unique_ptr<char[], PoolDeleter> selectorBuffer;
+  if (ruleCount > 0) selectorBuffer = makePoolArray<char>(MAX_STORED_KEY_LENGTH);
   if (ruleCount > 0 && !selectorBuffer) {
     clear();
     return CacheLoadResult::LowMemory;
