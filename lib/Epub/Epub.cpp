@@ -1252,7 +1252,7 @@ bool Epub::generateCoverCache(const int thumbHeight, const bool cropped) const {
   return true;
 }
 
-bool Epub::ensureUsableThumb(const int height, const bool cropped) const {
+bool Epub::ensureUsableThumb(const int height, const bool cropped, const bool allowMigration) const {
   const std::string combinedPath = getCoverCachePath(height, cropped);
   if (!combinedPath.empty()) {
     if (imagebake::coverBitmapIsValid(combinedPath.c_str(), height, imagebake::CoverSection::Thumb)) {
@@ -1267,7 +1267,7 @@ bool Epub::ensureUsableThumb(const int height, const bool cropped) const {
   lastThumbTemplate_ = cachePath + "/thumb_[HEIGHT].bmp";
   // The legacy BMP still works. Migrating it is best-effort: failure keeps
   // the existing thumbnail and its template instead of decoding over it.
-  if (bookMetadataCache && bookMetadataCache->isLoaded()) {
+  if (allowMigration && bookMetadataCache && bookMetadataCache->isLoaded()) {
     const auto& href = bookMetadataCache->coreMetadata.coverItemHref;
     if ((FsHelpers::hasJpgExtension(href) || FsHelpers::hasPngExtension(href)) && !FsHelpers::hasGifExtension(href) &&
         generateCoverCache(height, cropped)) {

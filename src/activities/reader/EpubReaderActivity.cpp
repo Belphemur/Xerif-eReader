@@ -36,6 +36,7 @@
 #include "ChapterBuildGate.h"
 #include "ClipSelectionActivity.h"
 #include "ClippingStore.h"
+#include "CoverCache.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "DictionaryWordSelectActivity.h"
@@ -323,6 +324,7 @@ EpubReaderActivity::~EpubReaderActivity() {
   ImageBlock::setExtractor(nullptr, nullptr);
 #ifdef BOARD_HAS_PSRAM
   ImageBlock::setPsramExtractor(nullptr, nullptr);
+  stopCoverRegenWorker();  // belt-and-braces if teardown skipped onExit()
 #endif
   // ActivityManager destroys activities with its RenderLock already held;
   // taking another here self-deadlocks (renderingMutex is non-recursive).
@@ -409,6 +411,10 @@ void EpubReaderActivity::onEnter() {
 }
 
 void EpubReaderActivity::onExit() {
+#ifdef BOARD_HAS_PSRAM
+  // One-shot cover decode must not outlive the reader activity.
+  stopCoverRegenWorker();
+#endif
 #if defined(CROSSPOINT_TTF_READER)
   // R1: transient worker lifetime — cancel + join + free before teardown.
   stopFibpWorker();
@@ -955,6 +961,31 @@ bool EpubReaderActivity::loadBook() {
 #endif
 
   epub->setupCacheDir();
+
+#ifdef BOARD_HAS_PSRAM
+  // Home only shows the old thumb; schedule ONE deferred decode for the
+  // combined cache after the book is open. A valid cache needs no work; a
+  // stale/damaged file is removed now so the worker can publish a fresh one.
+  stopCoverRegenWorker();
+  int homeThumbHeight = GUI.homeCoverThumbHeight(renderer);
+  if (homeThumbHeight <= 0) homeThumbHeight = UITheme::getInstance().getMetrics().homeCoverHeight;
+  const bool homeCropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+  const std::string combinedCoverPath = epub->getCoverCachePath(homeThumbHeight, homeCropped);
+  if (homeThumbHeight > 0 &&
+      !imagebake::coverBitmapIsValid(combinedCoverPath.c_str(), homeThumbHeight, imagebake::CoverSection::Thumb)) {
+    imagebake::discardInvalidCoverCache(combinedCoverPath.c_str(), homeThumbHeight, imagebake::CoverSection::Thumb);
+    coverRegenWorker_ = makeUniqueNoThrow<CoverCacheRegenWorker>();
+    if (coverRegenWorker_) {
+      CoverCacheRegenWorker::BeginContext ctx{};
+      snprintf(ctx.epubPath, sizeof(ctx.epubPath), "%s", bookPath.c_str());
+      ctx.thumbHeight = homeThumbHeight;
+      ctx.cropped = homeCropped;
+      if (!coverRegenWorker_->begin(ctx)) coverRegenWorker_.reset();
+    } else {
+      LOG_ERR("ERS", "Cover regen worker alloc failed — deferred cover disabled");
+    }
+  }
+#endif
 
 #if defined(CROSSPOINT_TTF_READER)
   // Native-TTF page source (design §3.5). readerFontEngine is the documented
@@ -5265,6 +5296,19 @@ void EpubReaderActivity::stopImagePredecode() {
   fibpNextSightSpine_ = 0xFFFF;
   fibpNextSightGen_ = 0;
 }
+
+#if defined(BOARD_HAS_PSRAM)
+void EpubReaderActivity::stopCoverRegenWorker() {
+  if (coverRegenWorker_ == nullptr) return;
+  if (coverRegenWorker_->cancel()) {
+    coverRegenWorker_.reset();
+  } else {
+    // The task still touches this object: release without destroying.
+    LOG_ERR("ERS", "Cover regen worker did not stop — releasing without destroy");
+    (void)coverRegenWorker_.release();
+  }
+}
+#endif
 
 void EpubReaderActivity::inventorySightingCaches(const uint16_t spineCount, const char* cacheDir) {
 #if defined(CROSSPOINT_TTF_READER) && defined(BOARD_HAS_PSRAM)

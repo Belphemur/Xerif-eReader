@@ -192,11 +192,10 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     }
     book.coverBmpPath = epub->getThumbBmpPath(homeSleepCoverCropped());
 #if defined(BOARD_HAS_PSRAM)
-    // Use the same validate/repair/migrate path as the book-open thumb
-    // generation. Loading metadata here lets an existing legacy thumb migrate
-    // to the combined cache instead of taking the early return forever.
-    epub->load(false, true);
-    if (epub->ensureUsableThumb(height, homeSleepCoverCropped())) {
+    // Show-the-old only. Validation discards a stale combined file, and an
+    // existing legacy BMP is published without any metadata load or decode.
+    // Combined-cache regeneration is deferred to the reader-owned worker.
+    if (epub->ensureUsableThumb(height, homeSleepCoverCropped(), /*allowMigration=*/false)) {
       rememberCoverTemplate(book, epub->lastThumbTemplate());
       return;
     }
@@ -204,18 +203,21 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
 #endif
 
-    // A text book without a companion cover has nothing to generate; skip the
-    // popup (upstream #4600). Generation re-probes the companion so it can
-    // appear after the cache was built.
-    if (Txt::isTxtOrMd(book.path) && Txt::findCompanionCoverImage(book.path).empty()) {
+    if (Txt::isTxtOrMd(book.path)) {
+      // TXT companions keep their existing synchronous generation contract.
+      if (Txt::findCompanionCoverImage(book.path).empty()) {
+        book.coverBmpPath.clear();
+        return;
+      }
+      showLoadingOnce();
+      if (epub->generateThumbBmpFromSource(height, homeSleepCoverCropped())) {
+        rememberCoverTemplate(book, epub->lastThumbTemplate());
+        return;
+      }
+    } else {
+      // EPUB covers never decode on the home render path; the next book open
+      // schedules the one-shot regeneration worker.
       book.coverBmpPath.clear();
-      return;
-    }
-
-    showLoadingOnce();
-    if (epub->generateThumbBmpFromSource(height, homeSleepCoverCropped())) {
-      // Adopt and persist the template the generation actually produced.
-      rememberCoverTemplate(book, epub->lastThumbTemplate());
       return;
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
