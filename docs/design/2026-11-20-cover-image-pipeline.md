@@ -5,6 +5,7 @@
 discussion); this document records the owner-settled design as built.
 
 > **Superseded (in part) by the as-built ADR: [2026-11-25-image-pipeline-adr.md](2026-11-25-image-pipeline-adr.md) — the current image pipeline (blue-noise bake, DPID, JPEGDEC, shared bake core).**
+> **Home-thumb section superseded by [2026-12-01-home-thumb-atkinson.md](2026-12-01-home-thumb-atkinson.md)** — the 1-bit home thumb uses legacy Atkinson again; the rest of this record stays as history.
 **Date:** 2026-11-20/21. **Author:** Antoine Aflalo (Belphemur).
 
 ## 1. Problem
@@ -83,7 +84,7 @@ with two different revision schemes.
   `pngOpenWithHandle` pattern, adopted for JPEG).
 - **ImageBakeSink.h** — `kQualitySink` from `BOARD_HAS_PSRAM`; cache
   letters: framebuffer image pages `'n'` (blue-noise) / `'l'` (legacy),
-  combined cover cache `'d'` (Amendment C).
+  combined cover cache `'c'`.
 
 ### 3.2 Consumers
 
@@ -93,8 +94,7 @@ with two different revision schemes.
   BMP re-encode path unchanged.
 - **Home thumb (HomeActivity.cpp:150-227)** — thumb from the 1-bit section
   of the same combined file (theme templates resolve the
-  `cover_c<crop>_<height>` name); the section uses the legacy Atkinson
-  dither per Amendment C below, while the cover section stays blue-noise.
+  `cover_c<crop>_<height>` name).
 - **Details/OPDS (DetailsActivity.cpp)** — cover paint through
   `ImageDecoderFactory` with `imagebake::sinkQuantize2bit` dispatching to
   the quality or legacy quantizer.
@@ -145,28 +145,3 @@ them); drop a PNG into `/.sleep` → renders directly with no
 `sleep_<hash>.bmp` for it; screen-sized `/sleep.bmp` unchanged; X3/C3
 byte-identical to the pre-quality baseline. Quality regression on device =
 immediate revert via `kUseBlueNoiseBake = false`.
-
-## 7. Amendment C (2026-12-01) — home thumb returns to Atkinson
-
-Issue #351 reported home covers that looked too light or too dark under the
-blue-noise 1-bit bake. Owner decision: use the legacy Atkinson error
-diffusion only for the combined cache's home-thumb section. EPUB in-page
-images, the 2-bit cover/sleep section, GIF covers and no-PSRAM output keep
-their existing paths. The JPEG and PNG dual-sink emitters now pass
-`BmpBake::Legacy` to their thumb writer and leave the cover writer on
-`BmpBake::BlueNoise`; 1-bit depth is unchanged because the home refresh uses
-the B/W fast path.
-
-`kCoverCacheLetter` moves `'c'` → `'d'` so stale combined files fail their
-identity check and regenerate once. The regenerated 2-bit section payload is
-byte-identical blue-noise output; only the thumb section payload changes,
-while the file's identity byte and hash change to invalidate old files. The
-`c` in `cover_c<cropChar>_<height>.pxc` is a fixed filename tag, not the
-revision letter.
-`BmpStreamWriter` owns one ditherer per writer, so interleaving the two
-scalers is safe: each thumb writer still receives its rows in increasing
-order.
-
-`quantizeGray1bit` and `kUseBlueNoiseBake` stay in place: standalone 1-bit
-JPEG/PNG converter paths still use them, and the switch remains the
-documented legacy fallback.
