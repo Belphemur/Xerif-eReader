@@ -14,7 +14,23 @@
 namespace {
 size_t failNextArraySize = 0;
 size_t nothrowArrayAllocations = 0;
+size_t poolArrayAllocations = 0;
+size_t allArrayAllocations() { return nothrowArrayAllocations + poolArrayAllocations; }
 }  // namespace
+
+// SdCardFont's pool arrays use std::aligned_alloc on the host. Intercept it so
+// the same fail-next-size OOM injection covers both routed and legacy arrays.
+extern "C" void* aligned_alloc(size_t alignment, size_t size) {
+  ++poolArrayAllocations;
+  if (failNextArraySize != 0 && size == failNextArraySize) {
+    failNextArraySize = 0;
+    return nullptr;
+  }
+  void* allocation = nullptr;
+  if (alignment < sizeof(void*)) return std::malloc(size == 0 ? 1 : size);
+  if (posix_memalign(&allocation, alignment, size == 0 ? 1 : size) != 0) return nullptr;
+  return allocation;
+}
 
 // Keep array allocation and deletion paired, including arrays allocated by the test framework.
 void* operator new[](size_t size) {
@@ -541,9 +557,9 @@ TEST(SdCardFontTest, AFullAdvanceTableSkipsTheScanWithoutAllocating) {
   ASSERT_TRUE(font.load("fixture"));
   ASSERT_EQ(0, font.buildAdvanceTable(page(FIRST, 768).c_str(), 1));
   ASSERT_EQ(32U << 4, font.getAdvance(FIRST + 767, 0));
-  const size_t allocationsBefore = nothrowArrayAllocations;
+  const size_t allocationsBefore = allArrayAllocations();
   EXPECT_EQ(0, font.buildAdvanceTable(page(FIRST + 768, 200).c_str(), 1));
-  EXPECT_EQ(allocationsBefore, nothrowArrayAllocations);
+  EXPECT_EQ(allocationsBefore, allArrayAllocations());
   EXPECT_EQ(0, font.getAdvance(FIRST + 768, 0));
 }
 
@@ -646,15 +662,15 @@ TEST(SdCardFontTest, FontsWithTheSameCoverageShareOneIntervalTable) {
   size_t secondLoad = 0;
   auto first = std::make_unique<SdCardFont>();
   {
-    const size_t before = nothrowArrayAllocations;
+    const size_t before = allArrayAllocations();
     ASSERT_TRUE(first->load("fixture"));
-    firstLoad = nothrowArrayAllocations - before;
+    firstLoad = allArrayAllocations() - before;
   }
   SdCardFont second;
   {
-    const size_t before = nothrowArrayAllocations;
+    const size_t before = allArrayAllocations();
     ASSERT_TRUE(second.load("fixture"));
-    secondLoad = nothrowArrayAllocations - before;
+    secondLoad = allArrayAllocations() - before;
   }
   EXPECT_EQ(firstLoad - 1, secondLoad);
 

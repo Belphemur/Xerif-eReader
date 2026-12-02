@@ -152,12 +152,34 @@ struct SharedIntervals {
 constexpr size_t MAX_SHARED_INTERVALS = 16;
 SharedIntervals sharedIntervals[MAX_SHARED_INTERVALS];
 
+template <typename T>
+using PoolArray = std::unique_ptr<T[], PoolDeleter>;
+
+// One allocation funnel for the rebuildable arrays below. The raw pointers
+// kept in PerStyle and the overflow ring are non-owning views; every release
+// uses releasePoolArray so alloc/free stay on the same pool.
+template <typename T>
+PoolArray<T> makePoolArray(const size_t count) {
+  if (count > SIZE_MAX / sizeof(T)) return nullptr;
+  const size_t elements = count > 0 ? count : 1;
+  auto bytes = poolMakeAlignedBytes(alignof(T), elements * sizeof(T));
+  return PoolArray<T>{reinterpret_cast<T*>(bytes.release())};
+}
+
+template <typename T>
+void releasePoolArray(T*& p) noexcept {
+  PoolDeleter{}(p);
+  p = nullptr;
+}
+
 template <typename T, typename CapT>
 bool ensureArrayCapacity(T*& buf, CapT& capacity, const uint32_t needed) {
   if (buf && capacity >= needed) return true;
-  delete[] buf;
-  buf = new (std::nothrow) T[needed > 0 ? needed : 1];
-  capacity = buf ? static_cast<CapT>(needed) : 0;
+  // Callers refill every element after growth; no copy from the old buffer.
+  releasePoolArray(buf);
+  PoolArray<T> grown = makePoolArray<T>(needed > 0 ? needed : 1);
+  capacity = grown ? static_cast<CapT>(needed) : 0;
+  buf = grown.release();
   return buf != nullptr;
 }
 
@@ -168,12 +190,9 @@ SdCardFont::~SdCardFont() { freeAll(); }
 // --- Per-style free/cleanup ---
 
 void SdCardFont::freeStyleMiniData(PerStyle& s) {
-  delete[] s.miniIntervals;
-  s.miniIntervals = nullptr;
-  delete[] s.miniGlyphs;
-  s.miniGlyphs = nullptr;
-  delete[] s.miniBitmap;
-  s.miniBitmap = nullptr;
+  releasePoolArray(s.miniIntervals);
+  releasePoolArray(s.miniGlyphs);
+  releasePoolArray(s.miniBitmap);
   s.miniIntervalCount = 0;
   s.miniGlyphCount = 0;
   s.miniIntervalCapacity = 0;
@@ -212,12 +231,9 @@ void SdCardFont::freeStyleLigatures(PerStyle& s) {
 }
 
 void SdCardFont::freeStyleMiniKern(PerStyle& s) {
-  delete[] s.miniKernLeftClasses;
-  s.miniKernLeftClasses = nullptr;
-  delete[] s.miniKernRightClasses;
-  s.miniKernRightClasses = nullptr;
-  delete[] s.miniKernMatrix;
-  s.miniKernMatrix = nullptr;
+  releasePoolArray(s.miniKernLeftClasses);
+  releasePoolArray(s.miniKernRightClasses);
+  releasePoolArray(s.miniKernMatrix);
   s.miniKernLeftEntryCount = 0;
   s.miniKernRightEntryCount = 0;
   s.miniKernLeftClassCount = 0;
@@ -239,8 +255,8 @@ void SdCardFont::releaseIntervals(PerStyle& s) {
     break;
   }
   if (lastReference) {
-    delete[] s.fullIntervals;
-    delete[] s.bmpIntervals;
+    releasePoolArray(s.fullIntervals);
+    releasePoolArray(s.bmpIntervals);
   }
   s.fullIntervals = nullptr;
   s.bmpIntervals = nullptr;
@@ -298,8 +314,7 @@ void SdCardFont::freeAll() {
 
 void SdCardFont::clearOverflow() {
   for (uint32_t i = 0; i < overflowCount_; i++) {
-    delete[] overflow_[i].bitmap;
-    overflow_[i].bitmap = nullptr;
+    releasePoolArray(overflow_[i].bitmap);
     overflow_[i].codepoint = 0;
   }
   overflowCount_ = 0;
@@ -960,12 +975,13 @@ bool SdCardFont::load(const char* path) {
     if (shared) {
       // Aliased above; fall through to the stub/metadata setup without touching the table.
     } else if (canUseBmp16) {
-      s.bmpIntervals = new (std::nothrow) PerStyle::BmpInterval16[s.header.intervalCount];
-      if (!s.bmpIntervals) {
+      PoolArray<PerStyle::BmpInterval16> intervals = makePoolArray<PerStyle::BmpInterval16>(s.header.intervalCount);
+      if (!intervals) {
         LOG_ERR("SDCF", "Failed to allocate compact intervals for style %u", i);
         freeAll();
         return false;
       }
+      s.bmpIntervals = intervals.release();
       for (uint32_t j = 0; j < s.header.intervalCount; ++j) {
         if (file.read(reinterpret_cast<uint8_t*>(&iv), sizeof(iv)) != sizeof(iv)) {
           LOG_ERR("SDCF", "Failed to read compact interval %u for style %u", j, i);
@@ -977,12 +993,13 @@ bool SdCardFont::load(const char* path) {
       }
       s.intervalsAreBmp16 = true;
     } else {
-      s.fullIntervals = new (std::nothrow) EpdUnicodeInterval[s.header.intervalCount];
-      if (!s.fullIntervals) {
+      PoolArray<EpdUnicodeInterval> intervals = makePoolArray<EpdUnicodeInterval>(s.header.intervalCount);
+      if (!intervals) {
         LOG_ERR("SDCF", "Failed to allocate %u intervals for style %u", s.header.intervalCount, i);
         freeAll();
         return false;
       }
+      s.fullIntervals = intervals.release();
       size_t intervalsBytes = s.header.intervalCount * sizeof(EpdUnicodeInterval);
       if (file.read(reinterpret_cast<uint8_t*>(s.fullIntervals), intervalsBytes) != static_cast<int>(intervalsBytes)) {
         LOG_ERR("SDCF", "Failed to read intervals for style %u", i);
@@ -1134,7 +1151,7 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
   // actual cost is much lower. This is dwarfed by SD I/O that follows. Alternatives (hash
   // set, bitmap) exceed the 256-byte stack limit or add template bloat.
   // Heap-allocated: MAX_PAGE_GLYPHS * 4 = 2048 bytes, too large for stack (limit < 256 bytes)
-  std::unique_ptr<uint32_t[]> codepoints(new (std::nothrow) uint32_t[MAX_PAGE_GLYPHS]);
+  PoolArray<uint32_t> codepoints = makePoolArray<uint32_t>(MAX_PAGE_GLYPHS);
   if (!codepoints) {
     LOG_ERR("SDCF", "Failed to allocate codepoint buffer (%u bytes)", MAX_PAGE_GLYPHS * 4);
     return -1;
@@ -1332,7 +1349,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
   // the union, residency converges after one pass and redraws are RAM-only.
   // Over MAX_PAGE_GLYPHS the union is abandoned (request-only rebuild), which
   // bounds mini RAM to the same worst case as a single dense page.
-  std::unique_ptr<uint32_t[]> unionCps;
+  PoolArray<uint32_t> unionCps;
   if (accumulate && s.miniGlyphCount > 0 && s.miniIntervalCount > 0 && ESP.getFreeHeap() < MINI_RETAIN_MIN_FREE_HEAP) {
     // Heap-tight (e.g. a chapter list stacked over an open book). Size-aware:
     // a small union (a UI screen's worth of titles, a few KB) is exactly what
@@ -1352,7 +1369,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
   }
   if (accumulate && s.miniGlyphCount > 0 && s.miniIntervalCount > 0) {
     const uint32_t unionMax = s.miniGlyphCount + cpCount;
-    unionCps.reset(new (std::nothrow) uint32_t[unionMax]);
+    unionCps = makePoolArray<uint32_t>(unionMax);
     if (unionCps) {
       // Two-way sorted merge: resident stream walks the mini intervals
       // (ascending), request stream is the caller's sorted codepoint array.
@@ -1525,8 +1542,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
     // holes can coalesce with the old arena. Recreate only the small read order.
     if (totalBitmapSize > s.miniBitmapCapacity) {
       readOrder.reset();
-      delete[] s.miniBitmap;
-      s.miniBitmap = nullptr;
+      releasePoolArray(s.miniBitmap);
       s.miniBitmapCapacity = 0;
       if (ESP.getMaxAllocHeap() < totalBitmapSize) {
         // Growing metadata can split the old bitmap's free region. Reserve the
@@ -1714,8 +1730,7 @@ void SdCardFont::clearCache() {
 
 void SdCardFont::clearPersistentCache() {
   for (uint8_t i = 0; i < MAX_STYLES; i++) {
-    delete[] advanceTable_[i];
-    advanceTable_[i] = nullptr;
+    releasePoolArray(advanceTable_[i]);
     advanceTableSize_[i] = 0;
     advanceTableCapacity_[i] = 0;
   }
@@ -1746,17 +1761,17 @@ bool SdCardFont::growAdvanceTable(const uint8_t styleIdx, const uint32_t needed)
   constexpr uint32_t MIN_ADVANCE_CAPACITY = 64;
   uint32_t capacity = std::max({needed, advanceTableCapacity_[styleIdx] * 2, MIN_ADVANCE_CAPACITY});
   capacity = std::min(capacity, ADVANCE_CACHE_LIMIT);
-  AdvanceEntry* grown = psramNewArray<AdvanceEntry>(capacity);
-  if (!grown && capacity > needed) {
+  PoolArray<AdvanceEntry> grownArray = makePoolArray<AdvanceEntry>(capacity);
+  if (!grownArray && capacity > needed) {
     capacity = needed;
-    grown = psramNewArray<AdvanceEntry>(capacity);
+    grownArray = makePoolArray<AdvanceEntry>(capacity);
   }
-  if (!grown) return false;
+  if (!grownArray) return false;
   if (advanceTableSize_[styleIdx] > 0) {
-    memcpy(grown, advanceTable_[styleIdx], advanceTableSize_[styleIdx] * sizeof(AdvanceEntry));
+    memcpy(grownArray.get(), advanceTable_[styleIdx], advanceTableSize_[styleIdx] * sizeof(AdvanceEntry));
   }
-  psramDeleteArray(advanceTable_[styleIdx]);
-  advanceTable_[styleIdx] = grown;
+  releasePoolArray(advanceTable_[styleIdx]);
+  advanceTable_[styleIdx] = grownArray.release();
   advanceTableCapacity_[styleIdx] = capacity;
   return true;
 }
@@ -1848,7 +1863,7 @@ int SdCardFont::fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCoun
       uint32_t codepoint;
       int32_t glyphIndex;
     };
-    std::unique_ptr<CpIdx[]> mappings(new (std::nothrow) CpIdx[cpCount]);
+    PoolArray<CpIdx> mappings = makePoolArray<CpIdx>(cpCount);
     if (!mappings) {
       LOG_ERR("SDCF", "buildAdvanceTable: failed to allocate mappings for style %u", si);
       totalMissed += cpCount;
@@ -1888,7 +1903,7 @@ int SdCardFont::fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCoun
       continue;
     }
 
-    std::unique_ptr<AdvanceEntry[]> staged(new (std::nothrow) AdvanceEntry[needCount]);
+    PoolArray<AdvanceEntry> staged = makePoolArray<AdvanceEntry>(needCount);
     if (!staged) {
       LOG_ERR("SDCF", "buildAdvanceTable: failed to allocate staging for style %u", si);
       file.close();
@@ -2164,29 +2179,27 @@ const EpdGlyph* SdCardFont::onGlyphMiss(void* ctx, uint32_t codepoint) {
   if (!self->glyphEntryValid(s, tempGlyph, codepoint)) tempGlyph = EpdGlyph{};
 
   // Read bitmap data into temporary (if any)
-  uint8_t* tempBitmap = nullptr;
+  PoolArray<uint8_t> tempBitmap;
   if (tempGlyph.dataLength > 0) {
-    tempBitmap = new (std::nothrow) uint8_t[tempGlyph.dataLength];
+    tempBitmap = makePoolArray<uint8_t>(tempGlyph.dataLength);
     if (!tempBitmap) {
       LOG_ERR("SDCF", "Overflow: failed to allocate %u bytes for U+%04X bitmap", tempGlyph.dataLength, codepoint);
       return nullptr;
     }
     if (!file.seekSet(s.bitmapFileOffset + tempGlyph.dataOffset)) {
       LOG_ERR("SDCF", "Overflow: failed to seek to bitmap for U+%04X", codepoint);
-      delete[] tempBitmap;
       file.close();
       return nullptr;
     }
-    if (file.read(tempBitmap, tempGlyph.dataLength) != static_cast<int>(tempGlyph.dataLength)) {
+    if (file.read(tempBitmap.get(), tempGlyph.dataLength) != static_cast<int>(tempGlyph.dataLength)) {
       LOG_ERR("SDCF", "Overflow: failed to read bitmap for U+%04X", codepoint);
-      delete[] tempBitmap;
       return nullptr;
     }
   }
 
   // All reads succeeded — commit to slot and advance ring buffer
   if (wasAtCapacity) {
-    delete[] self->overflow_[slot].bitmap;
+    releasePoolArray(self->overflow_[slot].bitmap);
   } else {
     self->overflowCount_++;
   }
@@ -2195,7 +2208,7 @@ const EpdGlyph* SdCardFont::onGlyphMiss(void* ctx, uint32_t codepoint) {
   self->stats_.overflowCountAtLog = self->overflowCount_;
   self->overflowNext_ = (slot + 1) % OVERFLOW_CAPACITY;
   self->overflow_[slot].glyph = tempGlyph;
-  self->overflow_[slot].bitmap = tempBitmap;
+  self->overflow_[slot].bitmap = tempBitmap.release();
   self->overflow_[slot].codepoint = codepoint;
   self->overflow_[slot].styleIdx = styleIdx;
 
