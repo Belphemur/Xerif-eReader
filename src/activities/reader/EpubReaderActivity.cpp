@@ -6029,10 +6029,29 @@ bool EpubReaderActivity::ttfPageTurn(const bool isForwardTurn) {
 #endif  // CROSSPOINT_TTF_READER
 
 #if defined(BOARD_HAS_PSRAM)
+namespace {
+// RecentBooksStore is main-task owned. The worker only records the template
+// it produced; publishing happens here, after cancel() joined it.
+void publishRegeneratedCoverTemplate(const char* path, const std::string& produced) {
+  if (produced.empty()) return;
+  for (const auto& book : RECENT_BOOKS.getBooks()) {
+    if (book.path != path) continue;
+    if (book.coverBmpPath == produced) return;  // no write churn on an unchanged template
+    RECENT_BOOKS.updateBook(book.path, book.title, book.author, produced);
+    return;
+  }
+}
+}  // namespace
+
 void EpubReaderActivity::stopCoverRegenWorker() {
   if (coverRegenWorker_ == nullptr) return;
   if (coverRegenWorker_->cancel()) {
+    // Copy the result before the object dies; on a join timeout nobody
+    // publishes — the generated cache file is still validated on next load.
+    const std::string produced = coverRegenWorker_->producedTemplate();
+    const std::string path = coverRegenWorker_->bookPath();
     coverRegenWorker_.reset();
+    publishRegeneratedCoverTemplate(path.c_str(), produced);
   } else {
     // The task still touches this object: release without destroying.
     LOG_ERR("ERS", "Cover regen worker did not stop — releasing without destroy");

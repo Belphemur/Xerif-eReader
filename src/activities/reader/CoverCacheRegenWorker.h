@@ -3,9 +3,9 @@
 // CoverCacheRegenWorker — one-shot, reader-owned regeneration of the
 // combined home-cover cache. The home render path only shows the old cache;
 // this low-priority worker does the metadata load and cover decode after the
-// book is open, then publishes the produced template to RecentBooksStore so
-// the next home render picks it up. PSRAM boards only; other targets use the
-// inert stub below.
+// book is open, then records the produced template. The owning activity
+// publishes it to RecentBooksStore on the main task after a successful join.
+// PSRAM boards only; other targets use the inert stub below.
 
 #include <cstddef>
 
@@ -36,6 +36,11 @@ class CoverCacheRegenWorker {
   bool cancel();
   bool active() const { return running_.load(std::memory_order_acquire); }
 
+  // Valid only after cancel() reported a successful join; the semaphore
+  // handoff publishes the worker's write before the owner reads it.
+  const char* bookPath() const { return epubPath_; }
+  const char* producedTemplate() const { return producedTemplate_; }
+
   static constexpr uint32_t kStackBytes = 24 * 1024;
 
  private:
@@ -47,6 +52,7 @@ class CoverCacheRegenWorker {
   static constexpr uint32_t kJoinTimeoutMs = 2000;
 
   char epubPath_[BeginContext::kPathCap] = {};
+  char producedTemplate_[BeginContext::kPathCap] = {};
   int thumbHeight_ = 0;
   bool cropped_ = false;
   std::atomic<bool> cancel_{false};
@@ -76,6 +82,8 @@ class CoverCacheRegenWorker {
     return true;
   }
   bool active() const { return running_; }
+  static const char* bookPath() { return ""; }
+  static const char* producedTemplate() { return ""; }
 
  private:
   bool running_ = false;

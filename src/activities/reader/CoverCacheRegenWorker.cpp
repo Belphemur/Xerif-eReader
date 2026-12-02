@@ -10,27 +10,10 @@
 
 #include <cstdio>
 
-#include "RecentBooksStore.h"
-
-namespace {
-
-void publishTemplate(const char* path, const std::string& produced, const std::string& titleFallback,
-                     const std::string& authorFallback) {
-  if (produced.empty()) return;
-  for (const auto& book : RECENT_BOOKS.getBooks()) {
-    if (book.path != path) continue;
-    if (book.coverBmpPath == produced) return;  // no write churn on an unchanged template
-    RECENT_BOOKS.updateBook(path, titleFallback.empty() ? book.title : titleFallback,
-                            authorFallback.empty() ? book.author : authorFallback, produced);
-    return;
-  }
-}
-
-}  // namespace
-
 bool CoverCacheRegenWorker::begin(const BeginContext& ctx) {
   if (task_ != nullptr) return false;
   snprintf(epubPath_, sizeof(epubPath_), "%s", ctx.epubPath);
+  producedTemplate_[0] = '\0';
   thumbHeight_ = ctx.thumbHeight;
   cropped_ = ctx.cropped;
   cancel_.store(false, std::memory_order_release);
@@ -87,7 +70,9 @@ void CoverCacheRegenWorker::run() {
             ok = epub->generateThumbBmpFromSource(thumbHeight_, cropped_);
           }
           if (ok && !cancel_.load(std::memory_order_acquire)) {
-            publishTemplate(epubPath_, epub->lastThumbTemplate(), epub->getTitle(), epub->getAuthor());
+            // The owner reads this only after cancel() joins the task. The
+            // store itself is main-task owned; the worker never touches it.
+            snprintf(producedTemplate_, sizeof(producedTemplate_), "%s", epub->lastThumbTemplate().c_str());
           }
         }
       }
