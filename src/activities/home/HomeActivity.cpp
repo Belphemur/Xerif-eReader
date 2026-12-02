@@ -35,10 +35,17 @@
 namespace {
 
 // Persist the shape that actually exists; a stale template otherwise keeps
-// resolving to a dead file on every later home load.
+// resolving to a dead file on every later home load. Compare against the
+// STORED template: the caller may already have overwritten book.coverBmpPath
+// with the legacy path before validation chose that same legacy path.
 void rememberCoverTemplate(RecentBook& book, const std::string& produced) {
-  if (produced.empty() || produced == book.coverBmpPath) return;
+  if (produced.empty()) return;
+  const auto& stored = RECENT_BOOKS.getBooks();
+  const auto it =
+      std::find_if(stored.begin(), stored.end(), [&](const RecentBook& entry) { return entry.path == book.path; });
+  const bool alreadyStored = it != stored.end() && it->coverBmpPath == produced;
   book.coverBmpPath = produced;
+  if (alreadyStored) return;
   RECENT_BOOKS.updateBook(book.path, book.title, book.author, produced);
 }
 
