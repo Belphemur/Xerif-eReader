@@ -32,6 +32,26 @@
 #include "fontIds.h"
 #include "util/BookProgress.h"
 
+namespace {
+
+// A persisted cover template can point at a combined cache whose revision
+// letter no longer matches the running firmware. Reject it before the
+// existence shortcut so the normal generation path rebuilds it once.
+bool coverFileUsable(const std::string& templatePath, const int height) {
+  const std::string path = UITheme::getCoverThumbPath(templatePath, height);
+  if (!Storage.exists(path.c_str())) return false;
+#if defined(BOARD_HAS_PSRAM)
+  const size_t slash = path.rfind('/');
+  const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+  if (name.rfind("cover_c", 0) == 0) {
+    return imagebake::coverBitmapIsValid(path.c_str(), height, imagebake::CoverSection::Thumb);
+  }
+#endif
+  return true;
+}
+
+}  // namespace
+
 // Menu-order coupling point: CoverGridHomeUi::drawTabs() mirrors this order
 // (Browser, Library, [OPDS/Plugins], [Reading Stats], File Transfer, Settings)
 // for the cover-grid tab bar — keep the two in sync.
@@ -143,8 +163,7 @@ void HomeActivity::resolveGridCoverPaths() {
 }
 
 void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
-  if (!book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str()))
-    return;
+  if (!book.coverBmpPath.empty() && coverFileUsable(book.coverBmpPath, height)) return;
 
   const auto showLoadingOnce = [&] {
     if (showingLoading) return;
@@ -229,8 +248,7 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
       continue;
     }
     if (!book.coverBmpPath.empty()) {
-      std::string coverPath = UITheme::getCoverThumbPath(book.coverBmpPath, thumbHeight);
-      if (!Storage.exists(coverPath.c_str())) {
+      if (!coverFileUsable(book.coverBmpPath, thumbHeight)) {
         // If epub/txt/md, try to load the metadata for title/author and cover
         if (FsHelpers::hasReflowableBookExtension(book.path)) {
           Epub epub(book.path, "/.crosspoint");
