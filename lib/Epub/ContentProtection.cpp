@@ -92,21 +92,35 @@ void collectCipherRegion(void* ctx, const ProtectedBook::CipherRegion& region) {
   }
 }
 
+#if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
+constexpr uint32_t kByteDecryptChunk = 512;
+#else
+constexpr uint32_t kByteDecryptChunk = 2048;
+#endif
+static_assert(kByteDecryptChunk % 16 == 0, "CBC chunks must contain whole AES blocks");
+// IV | ciphertext | plaintext. Owned by the decryptor session instead of a
+// task frame: the S3 frame needs 4,112 B and the C3 frame 1,040 B.
+constexpr size_t kByteDecryptScratchBytes = 16 + 2 * static_cast<size_t>(kByteDecryptChunk);
+
 // Adapts an opened ProtectedBook to the reader-facing access interface and
 // owns the byte-level view used by the TTF BookSource adapter. The ctx handed
 // out below is this object: Epub owns it and destroys it after TtfBookRuntime.
 class ProtectedBookDecryptor : public ContentDecryptor {
  public:
   ProtectedBookDecryptor(std::string epubPath, std::unique_ptr<ProtectedBook> book, const uint8_t* key, size_t keyLen,
-                         std::unique_ptr<ProtectedBook::CipherRegion[]> regions, size_t regionCount)
+                         std::unique_ptr<ProtectedBook::CipherRegion[]> regions, size_t regionCount, PoolBytes scratch)
       : source_(std::move(epubPath)),
         book_(std::move(book)),
         keyLen_(keyLen),
         regions_(std::move(regions)),
-        regionCount_(regionCount) {
+        regionCount_(regionCount),
+        scratch_(std::move(scratch)) {
     std::memcpy(key_, key, keyLen);
   }
-  ~ProtectedBookDecryptor() override { wipeBytes(key_, sizeof(key_)); }
+  ~ProtectedBookDecryptor() override {
+    wipeBytes(key_, sizeof(key_));
+    if (scratch_) wipeBytes(scratch_.get(), kByteDecryptScratchBytes);
+  }
 
   bool isEncrypted(const std::string& itemPath) const override { return book_->isEncrypted(itemPath); }
 
@@ -138,13 +152,8 @@ class ProtectedBookDecryptor : public ContentDecryptor {
   // only the last 16 bytes of the blob carry padding the engine ignores.
   bool decryptBytes(uint64_t offset, uint32_t len, uint8_t* buf) {
     if (buf == nullptr || len == 0) return true;
-#if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
-    constexpr uint32_t kChunk = 512;
-#else
-    constexpr uint32_t kChunk = 2048;
-#endif
-    static_assert(kChunk % 16 == 0, "CBC chunks must contain whole AES blocks");
-    uint8_t scratch[16 + kChunk * 2];  // IV | ciphertext | plaintext; one AES setup per chunk
+    if (!scratch_) return false;
+    uint8_t* scratch = scratch_.get();
     std::lock_guard<std::mutex> lock(ioMux_);
     if (!source_.ensureOpen()) return false;
     const uint64_t end = offset + len;
@@ -180,7 +189,7 @@ class ProtectedBookDecryptor : public ContentDecryptor {
         const uint64_t cipherAvail = plainEnd - block;
         const uint64_t need = std::min<uint64_t>(end, plainEnd) - block;
         uint32_t chunk = static_cast<uint32_t>(((need + 15) / 16) * 16);
-        if (chunk > kChunk) chunk = kChunk;
+        if (chunk > kByteDecryptChunk) chunk = kByteDecryptChunk;
         if (chunk > cipherAvail) chunk = static_cast<uint32_t>(cipherAvail);
         if (chunk == 0) break;
         uint32_t got = 0;
@@ -192,7 +201,7 @@ class ProtectedBookDecryptor : public ContentDecryptor {
           }
           got += static_cast<uint32_t>(n);
         }
-        uint8_t* plain = scratch + 16 + kChunk;
+        uint8_t* plain = scratch + 16 + kByteDecryptChunk;
         const bool ok = region.aes256 ? crypto().aes256CbcDecrypt(key_, scratch, scratch + 16, chunk, plain)
                                       : crypto().aes128CbcDecrypt(key_, scratch, scratch + 16, chunk, plain);
         if (!ok) {
@@ -223,6 +232,7 @@ class ProtectedBookDecryptor : public ContentDecryptor {
   size_t keyLen_ = 0;
   std::unique_ptr<ProtectedBook::CipherRegion[]> regions_;
   size_t regionCount_ = 0;
+  PoolBytes scratch_;
   std::mutex ioMux_;
 };
 
@@ -337,8 +347,16 @@ std::unique_ptr<ContentDecryptor> openProtectedBook(const std::string& epubPath,
             });
   LOG_DBG("CPRO", "Byte seam: %u encrypted ranges", static_cast<unsigned>(regionCount));
 
+  // One bounded scratch buffer per session, checked at open. poolMakeBytes
+  // uses PSRAM on PSRAM boards and the checked heap on the C3; neither path
+  // puts the 1-4 KiB working set on a reader or worker stack.
+  PoolBytes scratch = poolMakeBytes(kByteDecryptScratchBytes);
+  if (!scratch) {
+    err = "out of memory";
+    return nullptr;
+  }
   auto decryptor = makeUniqueNoThrow<ProtectedBookDecryptor>(epubPath, std::move(book), key, keyLen, std::move(regions),
-                                                             regionCount);
+                                                             regionCount, std::move(scratch));
   if (!decryptor) err = "out of memory";
   return decryptor;
 }
