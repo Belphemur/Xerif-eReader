@@ -1,5 +1,7 @@
 # Frontlight Side-Swipe Gestures
 
+Status: Accepted — shipped (shared `SwipeGesture` + `Activity::allowsFrontlightSwipe()`); amended 2026-12-02: keyboard activities veto the gesture paths (issue #353).
+
 ## Summary
 
 Two new touch gestures on the e-ink reader screen that control the frontlight directly while reading:
@@ -107,3 +109,69 @@ Findings:
 - Host unit tests: pass
 - CodeRabbit review: pass (no actionable findings)
 - Copilot review: pass
+
+## Amendment — keyboard screens must veto the gesture paths (2026-12-02, issue #353)
+
+**Bug** (X4 Pro, 2.18.0, reported by ms4sman): with `frontlightSideGestures`
+on (default), edge keys of the on-screen keyboard are eaten by the frontlight
+edge-drag. Typing a WiFi password, the `0` key (right screen edge) did
+nothing and the frontlight turned on instead — the same for every key along
+the left/right edge bands.
+
+**Root cause (file:line at develop 5a58b9874):**
+
+1. `KeyboardEntryActivity` (`src/activities/util/KeyboardEntryActivity.h:19`)
+   never overrides `Activity::allowsFrontlightSwipe()`, so it inherits the
+   default `true` (`src/activities/Activity.h:61`).
+2. `ActivityManager::loop()` runs the shared `frontlightSwipe.update(...)`
+   BEFORE the activity's own `loop()` (`src/activities/ActivityManager.cpp:143`,
+   gated by `SETTINGS.frontlightSideGestures && Frontlight.present()` and the
+   activity's policy). A touch-down inside the left/right 20% edge bands
+   (`SwipeGesture::update`, `src/FrontlightControl.cpp:76`) starts a drag and
+   consumes the touch until release — the keyboard never sees the edge keys.
+   `KeyboardEntryActivity` draws its keys full-bleed to the screen edges, so
+   edge-column keys (`0`, `Q`, `P`, backspace, etc.) sit inside the bands.
+
+**Contract (binding, all points required):**
+
+1. `KeyboardEntryActivity` overrides `allowsFrontlightSwipe()` to return
+   `false` — the keyboard screen is a text-entry surface whose keys must own
+   every touch; no frontlight edge gesture may intercept input while the
+   keyboard is on screen.
+2. The top-edge control-center gesture must not open the FrontlightPanel
+   over an active keyboard. Because the keyboard covers the header band,
+   the status-bar-tap path cannot fire there, but the top-edge down-swipe
+   path (`wasLightPanelGesture()`, `ActivityManager.cpp:133`) can — and
+   would push the panel over the keyboard, eating the top-row keys
+   (backspace, numbers row) mid-word. Add an activity-side veto used by that
+   push path (a `virtual` on `Activity`, default true, overridden false in
+   `KeyboardEntryActivity`), not a hardcode of the activity name at the push
+   site — the policy lives on the activity, matching the
+   `allowsFrontlightSwipe()` pattern.
+3. No change to the reader's own gesture surfaces: `EpubReaderActivity`
+   keeps its existing veto (`overlay == Overlay::None &&
+   !endOfBookMenuActive()`, `EpubReaderActivity.h:643`); the FrontlightPanel
+   keeps its unconditional `false` (its sliders own the edges —
+   `FrontlightPanelActivity.h:66`).
+4. Out of scope: `Settings > Keyboard Layouts` (`KeyboardLayoutsActivity`)
+   is a list screen without an SDK keyboard — no override. Any FUTURE
+   activity embedding an SDK keyboard must set both vetoes; note this in
+   the implementation PR description.
+
+**Mechanism note (do not "fix" by reordering):** the edge-drag intentionally
+runs before the activity loop so consumed frames never reach the activity
+(page-turn/tap suppression, `FrontlightControl.h:31-45`). The veto, not a
+dispatch-order change, is the fix.
+
+**Verification plan:**
+
+- `pio run -e x4pro` and `pio run -e default` must succeed (touch +
+  frontlight / no-frontlight compile classes).
+- Host unit tests pass.
+- clang-format clean.
+- Device soak (owner): with side-gestures on, type a WiFi password — every
+  edge key (`0`, `P`, backspace) must respond, and no frontlight change
+  from typing along the edges. Reader-side frontlight swipes unaffected.
+- Files expected: `src/activities/util/KeyboardEntryActivity.h`,
+  `src/activities/Activity.h`, `src/activities/ActivityManager.cpp`
+  (push-path veto), `docs/design/index.md` (regenerated).
