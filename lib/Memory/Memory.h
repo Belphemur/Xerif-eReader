@@ -89,13 +89,13 @@ auto makeUniqueNoThrowPsram(size_t count) {
 }
 #endif  // ESP_PLATFORM
 
-// Raw pool allocation pair: PSRAM heap on PSRAM builds, DRAM heap otherwise.
-// A block returned by poolMalloc() MUST be released with poolFree() — under
-// BOARD_HAS_PSRAM it comes from heap_caps_malloc and must be released with
-// heap_caps_free, never free().
+// Raw pool allocation pair: PSRAM first on PSRAM builds, DRAM fallback.
+// A block returned by poolMalloc() MUST be released with poolFree(). Both
+// ESP-IDF allocations come from the caps heap and heap_caps_free() accepts either.
 inline void* poolMalloc(size_t size) {
 #if defined(BOARD_HAS_PSRAM) && defined(ESP_PLATFORM)
-  return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+  if (void* p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM)) return p;
+  return heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 #else
   return malloc(size);
 #endif
@@ -187,7 +187,10 @@ inline PoolBytes poolMakeBytes(size_t size) { return PoolBytes{static_cast<uint8
 inline PoolBytes poolMakeAlignedBytes(size_t align, size_t size) {
 #if defined(ESP_PLATFORM)
 #if defined(BOARD_HAS_PSRAM)
-  return PoolBytes{static_cast<uint8_t*>(heap_caps_aligned_alloc(align, size, MALLOC_CAP_SPIRAM))};
+  if (void* p = heap_caps_aligned_alloc(align, size, MALLOC_CAP_SPIRAM)) {
+    return PoolBytes{static_cast<uint8_t*>(p)};
+  }
+  return PoolBytes{static_cast<uint8_t*>(heap_caps_aligned_alloc(align, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))};
 #else
   return PoolBytes{static_cast<uint8_t*>(heap_caps_aligned_alloc(align, size, MALLOC_CAP_DEFAULT))};
 #endif
