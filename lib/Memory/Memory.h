@@ -206,6 +206,69 @@ struct ReservedPoolAllocator {
   }
 };
 
+// Bump arena for a container whose insert path must never see a null
+// allocation. The owner reserves one checked pool block before construction;
+// all later container allocations are carved from that block.
+struct PoolArena {
+  uint8_t* base = nullptr;
+  size_t capacity = 0;
+  size_t used = 0;
+  size_t failures = 0;
+
+  void* take(size_t bytes, size_t alignment) noexcept {
+    if (!base || bytes == 0) return nullptr;
+    const auto address = reinterpret_cast<uintptr_t>(base + used);
+    const size_t padding = (alignment - address % alignment) % alignment;
+    if (padding > capacity - used || bytes > capacity - used - padding) {
+      ++failures;
+      return nullptr;
+    }
+    void* p = base + used + padding;
+    used += padding + bytes;
+    return p;
+  }
+};
+
+// Allocator over a PoolArena. Rebinding keeps the same arena (std::deque
+// allocates both a pointer map and element nodes); deallocation is a no-op
+// because the owner releases the whole arena at once.
+template <typename T>
+struct BoundedPoolAllocator {
+  using value_type = T;
+  using size_type = std::size_t;
+  using difference_type = std::ptrdiff_t;
+  using propagate_on_container_move_assignment = std::true_type;
+  using is_always_equal = std::false_type;
+
+  PoolArena* arena = nullptr;
+
+  BoundedPoolAllocator() noexcept = default;
+  explicit BoundedPoolAllocator(PoolArena* a) noexcept : arena(a) {}
+
+  template <typename U>
+  BoundedPoolAllocator(const BoundedPoolAllocator<U>& other) noexcept : arena(other.arena) {}
+
+  template <typename U>
+  struct rebind {
+    using other = BoundedPoolAllocator<U>;
+  };
+
+  T* allocate(size_type n) {
+    if (n == 0 || n > SIZE_MAX / sizeof(T)) return nullptr;
+    return static_cast<T*>(arena ? arena->take(n * sizeof(T), alignof(T)) : nullptr);
+  }
+  static void deallocate(T*, size_type) noexcept {}
+
+  template <typename U>
+  bool operator==(const BoundedPoolAllocator<U>& other) const noexcept {
+    return arena == other.arena;
+  }
+  template <typename U>
+  bool operator!=(const BoundedPoolAllocator<U>& other) const noexcept {
+    return !(*this == other);
+  }
+};
+
 // RAII wrapper for a byte buffer allocated via poolMalloc / released via poolFree.
 // Eliminates per-call-site #ifdef BOARD_HAS_PSRAM and the error-prone
 // std::unique_ptr<uint8_t[], void(*)(void*)> boilerplate. PoolDeleter is

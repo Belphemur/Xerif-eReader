@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Epub.h"
@@ -15,8 +16,11 @@ class Page;
 class GfxRenderer;
 class ChapterHtmlSlimParser;
 class CssParser;
+class SectionLutTestAccess;
 
 class Section {
+  friend class SectionLutTestAccess;
+
   std::shared_ptr<Epub> epub;
   const int spineIndex;
   GfxRenderer& renderer;
@@ -34,11 +38,19 @@ class Section {
     uint16_t listItemIndex;
     uint32_t visibleTextOffset;
   };
+  // The LUT is capped at the page count the old vector note used as its
+  // example (1024). Beyond it the build fails cleanly instead of growing.
+  static constexpr size_t kMaxLutPages = 1024;
+  // deque nodes hold up to ~512 B of entries; the +4 nodes and slack cover
+  // pointer-map growth and alignment without a pool allocation after reserve.
+  static constexpr size_t kLutNodeBytes = 512;
+  static constexpr size_t kLutMaxNodes = (kMaxLutPages * sizeof(PageLutEntry) + kLutNodeBytes - 1) / kLutNodeBytes + 4;
+  static constexpr size_t kLutArenaBytes = kLutMaxNodes * kLutNodeBytes + 1024;
+  using LutAllocator = BoundedPoolAllocator<PageLutEntry>;
+  using Lut = std::deque<PageLutEntry, LutAllocator>;
   // Held only while an incremental build is in progress (see startBuild). Carries the
   // live parser plus the strings it references (the parser stores them by reference)
-  // and the in-RAM page-offset table. The table is a deque so it grows in small chunks: a vector
-  // doubling past 1024 pages needs 24 KB contiguous, and a failed allocation aborts. The deque
-  // (like the parser's anchor list) takes one ~0.5 KB node as soon as the build starts.
+  // and the in-RAM page-offset table.
   struct BuildContext {
     // Buffers/strings declared first so they are destroyed AFTER the parser
     // (C++ destroys members in reverse declaration order). This ensures the
@@ -46,9 +58,14 @@ class Section {
     // into the strings — runs while those allocations are still alive.
     PoolBytes htmlBuffer{nullptr};
     size_t htmlBufferSize = 0;
-    // The table is a deque so it grows in small chunks: a vector doubling past 1024 pages needs
-    // 24 KB contiguous, and a failed allocation aborts.
-    std::deque<PageLutEntry> lut;
+    // One checked pool block feeds every deque node/map allocation, so an insert
+    // can never reach a null allocator. Declared before the parser for teardown order.
+    PoolBytes lutStorage{nullptr};
+    PoolArena lutArena{};
+    Lut lut;
+
+    // Defined in Section.cpp, where ChapterHtmlSlimParser is complete.
+    explicit BuildContext(PoolBytes lutBlock);
     std::string parsePath;
     std::string contentBase;
     std::string imageBasePath;
@@ -79,8 +96,10 @@ class Section {
   };
   static_assert(std::is_empty_v<BuildDeleter>);
   using BuildPtr = std::unique_ptr<BuildContext, BuildDeleter>;
-  static BuildPtr makeBuild();
+  using LutFactory = PoolBytes (*)(size_t);
+  static BuildPtr makeBuild(LutFactory allocateLut = poolMakeBytes);
   BuildPtr build_;
+  bool lutOverflow_ = false;
   bool buildComplete_ = false;
   // Pages laid out by the active build (== build_->lut.size()). Distinct from pageCount,
   // which is the pages *available to read* and also counts a loaded partial file's pages.

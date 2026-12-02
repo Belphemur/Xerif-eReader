@@ -406,18 +406,28 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
   return buildComplete_;
 }
 
+Section::BuildContext::BuildContext(PoolBytes lutBlock)
+    : lutStorage(std::move(lutBlock)), lutArena{lutStorage.get(), kLutArenaBytes, 0, 0}, lut{LutAllocator{&lutArena}} {}
+
 void Section::BuildDeleter::operator()(BuildContext* b) const {
   if (!b) return;
   b->~BuildContext();
   poolFree(b);
 }
 
-Section::BuildPtr Section::makeBuild() {
+Section::BuildPtr Section::makeBuild(LutFactory allocateLut) {
+  // Reserve the LUT arena before constructing the deque: every node/map
+  // allocation then comes from one checked block, never from a null allocator.
+  PoolBytes lutBlock = allocateLut(kLutArenaBytes);
+  if (!lutBlock) {
+    LOG_ERR("SCT", "OOM: page LUT (%zu bytes)", kLutArenaBytes);
+    return nullptr;
+  }
   // BuildContext contains a unique_ptr<ChapterHtmlSlimParser> (complete only
   // here), so placement-new over a pool block is the construction seam.
   PoolBytes block = poolMakeAlignedBytes(alignof(BuildContext), sizeof(BuildContext));
   if (!block) return nullptr;
-  return BuildPtr(new (block.release()) BuildContext());
+  return BuildPtr(new (block.release()) BuildContext(std::move(lutBlock)));
 }
 
 bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
@@ -431,6 +441,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   }
   buildComplete_ = false;
   builtPageCount_ = 0;
+  lutOverflow_ = false;
   // Pages from a loaded partial stay readable (from filePath) while this build writes
   // to the tmp .bin, so availability never drops below the partial's watermark.
   pageCount = partial_ ? partialPageCount_ : 0;
@@ -635,6 +646,11 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
       spec.focusReadingEnabled,
       [this](std::unique_ptr<Page> page, const uint16_t paragraphIndex, const uint16_t listItemIndex,
              const uint32_t visibleTextOffset) {
+        if (build_->lut.size() >= kMaxLutPages) {
+          lutOverflow_ = true;
+          if (build_->parser) build_->parser->requestStop();
+          return;
+        }
         build_->lut.push_back(
             {this->onPageComplete(std::move(page)), paragraphIndex, listItemIndex, visibleTextOffset});
       },
@@ -698,6 +714,11 @@ bool Section::buildSomeMore(const int maxPages, bool (*yieldNow)()) {
   const int startCount = builtPageCount_;
   for (;;) {
     const auto status = build_->parser->parseStep();
+    if (lutOverflow_) {
+      LOG_ERR("SCT", "Page LUT cap reached (%u pages); failing build", static_cast<unsigned>(kMaxLutPages));
+      abandonBuild(/*keepPartial=*/false);
+      return false;
+    }
     if (status == ChapterHtmlSlimParser::ParseStatus::Error) {
       LOG_ERR("SCT", "Parse error during incremental build");
       // Layout OOM is transient: keep the pre-existing partial readable and
