@@ -5,7 +5,7 @@ folder — **do not hand-edit**; edit the record, then run
 `python3 scripts/build_design_index.py`. The repo-root `AGENTS.md` links
 here and is not updated per record.
 
-**60 top-level records.** One file per decision
+**61 top-level records.** One file per decision
 (`YYYY-MM-DD-topic.md`); the date+slug is the identity — never renumber
 or reuse one. A superseding decision is a NEW record that flips the old
 one's Status to superseded; accepted records are never rewritten in
@@ -79,6 +79,7 @@ regeneration.
 | [2026-11-07-dev-ota-slots.md](2026-11-07-dev-ota-slots.md) | Dev OTA slots — dual-slot firmware chooser, CI dev channel, recovery ladder | Draft for owner review (owner-directed implementation to follow) | 2026-11-07 |
 | [2026-11-10-tls-teardown.md](2026-11-10-tls-teardown.md) | TLS teardown between dev-picker list fetch and download — design + probe | probe round — one of the directive's two premises is contradicted by the | 2026-11-10 |
 | [2026-12-01-decryption-seam-consolidation.md](2026-12-01-decryption-seam-consolidation.md) | One decryption seam for both reader engines | Draft for owner review — directive: "Consolidation now, already | 2026-12-01 |
+| [2026-12-02-memory-routing-bounded-containers.md](2026-12-02-memory-routing-bounded-containers.md) | Memory routing — one allocation funnel, bounded containers (analysis-driven) | Draft for owner review | 2026-12-02 |
 
 ## Not in force
 
