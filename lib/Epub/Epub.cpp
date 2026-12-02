@@ -1274,11 +1274,12 @@ std::string Epub::getThumbBmpPath(const bool sleepCoverCropped) const {
 std::string Epub::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
 
 bool Epub::generateThumbBmp(const int height, const bool sleepCoverCropped) const {
+  const std::string legacyTemplate = cachePath + "/thumb_[HEIGHT].bmp";
   // Already generated, return true. A book opened with cached metadata may
   // have been handed the combined-cache template, so report the shape that
   // actually exists rather than leaving the caller with an unresolvable path.
   if (Storage.exists(getThumbBmpPath(height).c_str())) {
-    lastThumbTemplate_ = cachePath + "/thumb_[HEIGHT].bmp";
+    lastThumbTemplate_ = legacyTemplate;
     bool regenerate = false;
 #if defined(BOARD_HAS_PSRAM)
     // A legacy CP 2.0 cache has only thumb_<h>.bmp. If the cover art can
@@ -1298,9 +1299,14 @@ bool Epub::generateThumbBmp(const int height, const bool sleepCoverCropped) cons
     }
 #endif
     if (!regenerate) return true;
-    // The generation below publishes its own template on success; do not
-    // leave a stale one behind if it fails.
-    lastThumbTemplate_.clear();
+#if defined(BOARD_HAS_PSRAM)
+    // Migration is optional: the existing legacy BMP still works. Attempt
+    // only the combined-cache generation so a read/decode failure cannot
+    // overwrite it, and keep the legacy template when the migration fails.
+    if (generateCoverCache(height, sleepCoverCropped)) return true;
+    lastThumbTemplate_ = legacyTemplate;
+#endif
+    return true;
   }
 
   if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
