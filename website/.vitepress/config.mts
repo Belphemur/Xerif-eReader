@@ -200,12 +200,14 @@ export default defineConfig({
             { text: 'First-time setup', link: '/docs/first-time-setup' },
             { text: 'Loading books', link: '/docs/loading-books' },
             { text: 'OTA updates', link: '/docs/ota-updates' },
+            { text: 'Dev builds', link: '/docs/dev-builds' },
           ],
         },
         {
           text: 'Features',
           items: [
             { text: 'Reading experience', link: '/docs/reading-experience' },
+            { text: 'Front light', link: '/docs/front-light' },
             { text: 'Reading statistics', link: '/docs/reading-statistics' },
             { text: 'Dictionary lookup', link: '/docs/dictionary' },
             { text: 'Focus Reading', link: '/docs/focus-reading' },

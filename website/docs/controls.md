@@ -23,6 +23,8 @@ Buttons and touch behavior are configurable under **Settings › Controls**.
   any screen: night mode, screen refresh, reading direction, reader touch
   toggle, frontlight brightness and warmth (drag the sliders), and
   Bluetooth page-turner on builds that have it.
+- **Swipe in from the side edge** and hold to adjust the front light by
+  dragging up or down — see [Front light](/docs/front-light).
 - **Page-turn gestures** while reading are configurable (tap zones and
   swipes).
 - Touch can be turned off entirely while reading to avoid accidental

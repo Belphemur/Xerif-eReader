@@ -34,3 +34,8 @@ Two exceptions, for completeness:
 
 Use the SD-card method from [Installation](/docs/installation#alternative-install-from-the-sd-card)
 or flash the latest image with the [web installer](/flash).
+
+## Trying pre-release builds?
+
+See [Dev builds](/docs/dev-builds) for the development channel — and how to
+return to stable at any time.
