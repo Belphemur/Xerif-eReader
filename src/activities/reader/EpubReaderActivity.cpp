@@ -90,6 +90,7 @@
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
+#include "components/CoverGridHomeUi.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
@@ -967,7 +968,11 @@ bool EpubReaderActivity::loadBook() {
   // combined cache after the book is open. A valid cache needs no work; a
   // stale/damaged file is removed now so the worker can publish a fresh one.
   stopCoverRegenWorker();
-  int homeThumbHeight = GUI.homeCoverThumbHeight(renderer);
+  // The cover grid generates at its layout-derived card height, which can
+  // differ from the theme's homeCoverHeight. Regenerate the same cache name
+  // the grid will read; non-grid themes keep the theme height.
+  int homeThumbHeight = UITheme::getInstance().hasCoverGridHome() ? CoverGridHomeUi::lastThumbHeight() : 0;
+  if (homeThumbHeight <= 0) homeThumbHeight = GUI.homeCoverThumbHeight(renderer);
   if (homeThumbHeight <= 0) homeThumbHeight = UITheme::getInstance().getMetrics().homeCoverHeight;
   const bool homeCropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
   const std::string combinedCoverPath = epub->getCoverCachePath(homeThumbHeight, homeCropped);

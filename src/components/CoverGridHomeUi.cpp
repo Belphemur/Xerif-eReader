@@ -5,6 +5,7 @@
 #include <I18n.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <utility>
 
@@ -21,6 +22,8 @@
 
 namespace fui = freeink::ui;
 namespace {
+std::atomic<int> lastDrawnThumbHeight{0};
+
 constexpr fui::ActionId SELECT = 1;
 // Grid cell padding around each cover; also feeds the screen's horizontal
 // inset so the cover columns land on the header chrome's inset line.
@@ -58,6 +61,8 @@ void CoverGridHomeUi::refreshCoverPath(size_t index) {
 
 int CoverGridHomeUi::thumbHeightFor() const { return thumbHeight > 0 ? thumbHeight : THUMB_HEIGHT; }
 
+int CoverGridHomeUi::lastThumbHeight() { return lastDrawnThumbHeight.load(std::memory_order_acquire); }
+
 bool CoverGridHomeUi::takeThumbHeightChanged() { return std::exchange(thumbHeightChanged, false); }
 
 void CoverGridHomeUi::noteThumbHeight(int slotHeight) {
@@ -66,6 +71,7 @@ void CoverGridHomeUi::noteThumbHeight(int slotHeight) {
   // rightward nudge never exposes the left edge; covers narrower than the
   // 2:3 slot may show a thin sliver at the sides rather than being cropped.
   const int height = std::max(1, slotHeight + 8);
+  lastDrawnThumbHeight.store(height, std::memory_order_release);
   if (thumbHeight != height) {
     thumbHeight = height;
     thumbHeightChanged = true;

@@ -30,6 +30,9 @@ class CoverGridHomeUi final : public UiAppHost {
   // Thumbs must be generated at the drawn size: rescaling a dithered 1-bit
   // image aliases badly.
   int thumbHeightFor() const;
+  // Last height actually recorded by a drawn grid; lets the reader worker
+  // regenerate the same cache name the grid will read.
+  static int lastThumbHeight();
   bool takeThumbHeightChanged();
 
  private:
