@@ -109,9 +109,11 @@ class CssParser {
    * Can be called multiple times to accumulate rules from multiple stylesheets.
    * @param data CSS text (not copied; must stay valid for the duration of the call)
    * @param len Length of the CSS text in bytes
+   * @param baseDir The stylesheet's directory inside the EPUB (with trailing '/'), prefixed
+   *        to @font-face src urls
    * @return Complete unless bounded storage stopped rule growth or the source was invalid
    */
-  ParseResult loadFromMemory(const char* data, size_t len);
+  ParseResult loadFromMemory(const char* data, size_t len, std::string_view baseDir = {});
 
   /**
    * Look up the style for an HTML element, merging every matching rule in specificity order.

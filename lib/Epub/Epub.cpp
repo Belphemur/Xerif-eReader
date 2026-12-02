@@ -446,7 +446,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
       size_t cssMemSize = 0;
       PoolBytes cssBuf{readItemContentsToBytes(cssPath, &cssMemSize)};
       if (cssBuf) {
-        cssResult = cssParser->loadFromMemory(reinterpret_cast<const char*>(cssBuf.get()), cssMemSize);
+        cssResult = cssParser->loadFromMemory(reinterpret_cast<const char*>(cssBuf.get()), cssMemSize, cssDir);
         cssFromMemory = true;
       } else {
         LOG_DBG("EBP", "PSRAM buffer unavailable for CSS; streaming to temp file: %s", cssPath.c_str());

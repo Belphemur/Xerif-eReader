@@ -614,6 +614,21 @@ TEST_F(CssParserTest, LoadFromMemoryMatchesStream) {
   EXPECT_EQ(memBody.textAlign, streamBody.textAlign);
 }
 
+TEST_F(CssParserTest, LoadFromMemoryResolvesFontFacesAgainstBaseDir) {
+  const std::string css = "@font-face { font-family: Embedded; src: url(Fonts/embedded.otf); }\n";
+  const std::string baseDir = "OEBPS/Styles/";
+
+  CssParser memParser(cachePath() + "_mem");
+  ASSERT_EQ(memParser.loadFromMemory(css.data(), css.size(), baseDir), CssParser::ParseResult::Complete);
+  CssParser streamParser(cachePath() + "_stream");
+  ASSERT_EQ(loadCss(streamParser, css, baseDir), CssParser::ParseResult::Complete);
+
+  ASSERT_EQ(memParser.fontFaces().size(), 1u);
+  ASSERT_EQ(streamParser.fontFaces().size(), 1u);
+  EXPECT_EQ(memParser.fontFaces()[0].href, baseDir + "Fonts/embedded.otf");
+  EXPECT_EQ(memParser.fontFaces()[0].href, streamParser.fontFaces()[0].href);
+}
+
 TEST_F(CssParserTest, PreservedWhitespaceSurvivesCacheAndNormalOverridesIt) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer, ".mono { white-space: pre-wrap; } .normal { white-space: normal; }"),

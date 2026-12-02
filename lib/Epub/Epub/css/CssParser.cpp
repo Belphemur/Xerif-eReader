@@ -1448,13 +1448,14 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source, const std::str
   return finishCssParse(st);
 }
 
-CssParser::ParseResult CssParser::loadFromMemory(const char* data, const size_t len) {
+CssParser::ParseResult CssParser::loadFromMemory(const char* data, const size_t len, const std::string_view baseDir) {
   if (!data) {
     LOG_ERR("CSS", "Cannot parse from null buffer");
     return ParseResult::Error;
   }
 
   CssParseState st;
+  st.baseDir = baseDir;
   processCssChars(data, len, st);
   return finishCssParse(st);
 }
