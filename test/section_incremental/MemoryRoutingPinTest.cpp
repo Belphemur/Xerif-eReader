@@ -1,4 +1,7 @@
+#include <Epub/Page.h>
+#include <Epub/parsers/ChapterHtmlSlimParser.h>
 #include <Memory.h>
+#include <Section.h>
 #include <gtest/gtest.h>
 
 #include <cstddef>
@@ -12,10 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include <Epub/Page.h>
-#include <Epub/parsers/ChapterHtmlSlimParser.h>
-#include <Section.h>
-
 // Section grants this access class the private LUT types so the allocator
 // contract can be pinned without widening the public API.
 class SectionLutTestAccess {
@@ -23,10 +22,14 @@ class SectionLutTestAccess {
   using Lut = Section::Lut;
   using LutAllocator = Section::LutAllocator;
   using Entry = Section::PageLutEntry;
+  using LutStorage = Section::LutStorage;
   static constexpr size_t kMaxLutPages = Section::kMaxLutPages;
   static constexpr size_t kLutArenaBytes = Section::kLutArenaBytes;
+  static constexpr size_t kLutSegmentBytes = Section::kLutSegmentBytes;
+  static constexpr size_t kLutSegmentCount = Section::kLutSegmentCount;
   static_assert(std::is_empty_v<Section::BuildDeleter>);
 
+  static PoolArena makeArena(const LutStorage& blocks) { return Section::makeLutArena(blocks); }
   static Section::BuildPtr makeBuild(Section::LutFactory factory) { return Section::makeBuild(factory); }
 };
 
@@ -40,9 +43,12 @@ PoolBytes failLutReserve(size_t) { return nullptr; }
 }  // namespace
 
 TEST(SectionBoundedLut, ReservedArenaCoversTheWholePageCap) {
-  PoolBytes storage = poolMakeBytes(SectionLutTestAccess::kLutArenaBytes);
-  ASSERT_NE(storage, nullptr);
-  PoolArena arena{storage.get(), SectionLutTestAccess::kLutArenaBytes, 0, 0};
+  SectionLutTestAccess::LutStorage blocks;
+  for (auto& block : blocks) {
+    block = poolMakeBytes(SectionLutTestAccess::kLutSegmentBytes);
+    ASSERT_NE(block, nullptr);
+  }
+  PoolArena arena = SectionLutTestAccess::makeArena(blocks);
   SectionLutTestAccess::Lut lut{SectionLutTestAccess::LutAllocator{&arena}};
 
   for (size_t i = 0; i < SectionLutTestAccess::kMaxLutPages; ++i) {
@@ -51,14 +57,17 @@ TEST(SectionBoundedLut, ReservedArenaCoversTheWholePageCap) {
 
   EXPECT_EQ(lut.size(), SectionLutTestAccess::kMaxLutPages);
   EXPECT_EQ(arena.failures, 0u);
-  EXPECT_LT(arena.used, arena.capacity);
+  EXPECT_LT(arena.usedBytes(), arena.capacityBytes());
+  EXPECT_EQ(SectionLutTestAccess::kLutSegmentCount * SectionLutTestAccess::kLutSegmentBytes,
+            SectionLutTestAccess::kLutArenaBytes);
 }
 
 TEST(SectionBoundedLut, AllocationPastTheArenaReturnsNull) {
   constexpr size_t kArenaBytes = 256;
   PoolBytes storage = poolMakeBytes(kArenaBytes);
   ASSERT_NE(storage, nullptr);
-  PoolArena arena{storage.get(), kArenaBytes, 0, 0};
+  PoolArena arena;
+  arena.addBlock(storage.get(), kArenaBytes);
   BoundedPoolAllocator<uint32_t> allocator{&arena};
 
   EXPECT_NE(allocator.allocate(32), nullptr);

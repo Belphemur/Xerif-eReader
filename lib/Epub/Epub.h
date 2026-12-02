@@ -214,9 +214,8 @@ class Epub {
     void operator()(ZipFileCache* p) const;
   };
   static_assert(std::is_empty_v<ZipFileCacheDeleter>);
-  // The pool prefers PSRAM and falls back to internal RAM when it is full; the
-  // entry map inside the cache uses the same pool (ZipFile::FileStatSlimCache).
-  // Losing PSRAM residency is preferable to losing the cache entirely.
+  // The object is PSRAM-only on firmware (host tests use the pool stand-in);
+  // when PSRAM is full there is no cache. Its entry map uses the pool pair.
   std::unique_ptr<ZipFileCache, ZipFileCacheDeleter> zipCache_;
 #endif
 };

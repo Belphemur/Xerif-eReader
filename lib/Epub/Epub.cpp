@@ -570,13 +570,14 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
 #endif
 #ifdef BOARD_HAS_PSRAM
   // Parse the ZIP central directory once and cache entry info in PSRAM.
-  // The pool prefers PSRAM; its internal fallback still gives a usable cache.
-  PoolBytes cacheBlock = poolMakeAlignedBytes(alignof(ZipFileCache), sizeof(ZipFileCache));
+  // PSRAM-only placement is intentional: a full PSRAM leaves no cache rather
+  // than draining the internal heap needed by the render path.
+  void* cacheBlock = psramBlockAlloc(alignof(ZipFileCache), sizeof(ZipFileCache));
   if (cacheBlock) {
-    zipCache_.reset(new (cacheBlock.release()) ZipFileCache());
+    zipCache_.reset(new (cacheBlock) ZipFileCache());
     zipCache_->load(filepath);
   } else {
-    LOG_ERR("EBP", "OOM: ZipFileCache (%zu bytes); continuing without cache", sizeof(ZipFileCache));
+    LOG_ERR("EBP", "OOM: ZipFileCache in PSRAM (%zu bytes); continuing without cache", sizeof(ZipFileCache));
   }
 #endif
 
@@ -1877,7 +1878,7 @@ void Epub::ZipFileCache::unload() {
 void Epub::ZipFileCacheDeleter::operator()(ZipFileCache* p) const {
   if (!p) return;
   p->~ZipFileCache();
-  poolFree(p);
+  psramBlockFree(p);
 }
 #endif
 #endif

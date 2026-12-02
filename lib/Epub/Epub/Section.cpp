@@ -406,8 +406,14 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
   return buildComplete_;
 }
 
-Section::BuildContext::BuildContext(PoolBytes lutBlock)
-    : lutStorage(std::move(lutBlock)), lutArena{lutStorage.get(), kLutArenaBytes, 0, 0}, lut{LutAllocator{&lutArena}} {}
+PoolArena Section::makeLutArena(const LutStorage& blocks) {
+  PoolArena arena;
+  for (const auto& block : blocks) arena.addBlock(block.get(), kLutSegmentBytes);
+  return arena;
+}
+
+Section::BuildContext::BuildContext(LutStorage lutBlocks)
+    : lutStorage(std::move(lutBlocks)), lutArena(makeLutArena(lutStorage)), lut{LutAllocator{&lutArena}} {}
 
 void Section::BuildDeleter::operator()(BuildContext* b) const {
   if (!b) return;
@@ -416,18 +422,21 @@ void Section::BuildDeleter::operator()(BuildContext* b) const {
 }
 
 Section::BuildPtr Section::makeBuild(LutFactory allocateLut) {
-  // Reserve the LUT arena before constructing the deque: every node/map
-  // allocation then comes from one checked block, never from a null allocator.
-  PoolBytes lutBlock = allocateLut(kLutArenaBytes);
-  if (!lutBlock) {
-    LOG_ERR("SCT", "OOM: page LUT (%zu bytes)", kLutArenaBytes);
-    return nullptr;
+  // Reserve every LUT segment before constructing the deque: node/map
+  // allocations then come from checked blocks, never from a null allocator.
+  LutStorage lutBlocks;
+  for (auto& block : lutBlocks) {
+    block = allocateLut(kLutSegmentBytes);
+    if (!block) {
+      LOG_ERR("SCT", "OOM: page LUT (%zu bytes)", kLutArenaBytes);
+      return nullptr;
+    }
   }
   // BuildContext contains a unique_ptr<ChapterHtmlSlimParser> (complete only
   // here), so placement-new over a pool block is the construction seam.
   PoolBytes block = poolMakeAlignedBytes(alignof(BuildContext), sizeof(BuildContext));
   if (!block) return nullptr;
-  return BuildPtr(new (block.release()) BuildContext(std::move(lutBlock)));
+  return BuildPtr(new (block.release()) BuildContext(std::move(lutBlocks)));
 }
 
 bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {

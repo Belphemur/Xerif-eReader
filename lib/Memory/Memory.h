@@ -206,32 +206,63 @@ struct ReservedPoolAllocator {
   }
 };
 
-// Bump arena for a container whose insert path must never see a null
-// allocation. The owner reserves one checked pool block before construction;
-// all later container allocations are carved from that block.
+// Bump arena split across several checked pool blocks. A container whose
+// insert path must never see a null allocation reserves every segment before
+// construction; later allocations are carved from the segments. Splitting
+// keeps the largest contiguous requirement small on the no-PSRAM target.
 struct PoolArena {
-  uint8_t* base = nullptr;
-  size_t capacity = 0;
-  size_t used = 0;
+  static constexpr size_t kMaxBlocks = 8;
+
+  uint8_t* blocks[kMaxBlocks] = {};
+  size_t blockBytes = 0;
+  size_t used[kMaxBlocks] = {};
   size_t failures = 0;
 
-  void* take(size_t bytes, size_t alignment) noexcept {
-    if (!base || bytes == 0) return nullptr;
-    const auto address = reinterpret_cast<uintptr_t>(base + used);
-    const size_t padding = (alignment - address % alignment) % alignment;
-    if (padding > capacity - used || bytes > capacity - used - padding) {
-      ++failures;
-      return nullptr;
+  void addBlock(uint8_t* block, size_t bytes) noexcept {
+    for (size_t i = 0; i < kMaxBlocks; ++i) {
+      if (blocks[i]) continue;
+      blocks[i] = block;
+      used[i] = 0;
+      blockBytes = bytes;
+      return;
     }
-    void* p = base + used + padding;
-    used += padding + bytes;
-    return p;
+    ++failures;
+  }
+
+  void* take(size_t bytes, size_t alignment) noexcept {
+    if (bytes == 0 || blockBytes == 0) return nullptr;
+    for (size_t i = 0; i < kMaxBlocks; ++i) {
+      if (!blocks[i]) continue;
+      const auto address = reinterpret_cast<uintptr_t>(blocks[i] + used[i]);
+      const size_t padding = (alignment - address % alignment) % alignment;
+      if (padding > blockBytes - used[i] || bytes > blockBytes - used[i] - padding) continue;
+      void* p = blocks[i] + used[i] + padding;
+      used[i] += padding + bytes;
+      return p;
+    }
+    ++failures;
+    return nullptr;
+  }
+
+  size_t usedBytes() const noexcept {
+    size_t total = 0;
+    for (size_t i = 0; i < kMaxBlocks; ++i) total += used[i];
+    return total;
+  }
+
+  size_t capacityBytes() const noexcept {
+    size_t count = 0;
+    for (size_t i = 0; i < kMaxBlocks; ++i) count += blocks[i] ? 1 : 0;
+    return count * blockBytes;
   }
 };
 
 // Allocator over a PoolArena. Rebinding keeps the same arena (std::deque
 // allocates both a pointer map and element nodes); deallocation is a no-op
-// because the owner releases the whole arena at once.
+// because the owner releases the whole arena at once. ReservedPoolAllocator
+// serves one checked allocation only, so it cannot cover a deque's map plus
+// many node blocks and its allocator rebinds.
+
 template <typename T>
 struct BoundedPoolAllocator {
   using value_type = T;
@@ -308,6 +339,25 @@ inline PoolBytes poolMakeAlignedBytes(size_t align, size_t size) {
 #else
   if (size % align != 0) size += align - (size % align);
   return PoolBytes{static_cast<uint8_t*>(std::aligned_alloc(align, size))};
+#endif
+}
+
+// PSRAM-only block pair for sites whose no-DRAM-fallback contract is
+// load-bearing. On the host there is no PSRAM, so this collapses to the pool
+// route and host tests can still exercise the owner/deleter shape.
+inline void* psramBlockAlloc(size_t align, size_t size) noexcept {
+#if defined(ESP_PLATFORM)
+  return heap_caps_aligned_alloc(align, size, MALLOC_CAP_SPIRAM);
+#else
+  return poolMakeAlignedBytes(align, size).release();
+#endif
+}
+
+inline void psramBlockFree(void* p) noexcept {
+#if defined(ESP_PLATFORM)
+  heap_caps_free(p);
+#else
+  poolFree(p);
 #endif
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <Memory.h>
 
+#include <array>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -45,9 +46,16 @@ class Section {
   // pointer-map growth and alignment without a pool allocation after reserve.
   static constexpr size_t kLutNodeBytes = 512;
   static constexpr size_t kLutMaxNodes = (kMaxLutPages * sizeof(PageLutEntry) + kLutNodeBytes - 1) / kLutNodeBytes + 4;
-  static constexpr size_t kLutArenaBytes = kLutMaxNodes * kLutNodeBytes + 1024;
+  // Eight 2 KiB blocks cover the bound without requiring one 15 KiB block on C3.
+  static constexpr size_t kLutSegmentBytes = 2 * 1024;
+  static constexpr size_t kLutSegmentCount = 8;
+  static_assert(kLutSegmentCount <= PoolArena::kMaxBlocks);
+  static constexpr size_t kLutArenaBytes = kLutSegmentBytes * kLutSegmentCount;
+  static_assert(kLutArenaBytes >= kLutMaxNodes * kLutNodeBytes + 1024);
   using LutAllocator = BoundedPoolAllocator<PageLutEntry>;
   using Lut = std::deque<PageLutEntry, LutAllocator>;
+  using LutStorage = std::array<PoolBytes, kLutSegmentCount>;
+  static PoolArena makeLutArena(const LutStorage& blocks);
   // Held only while an incremental build is in progress (see startBuild). Carries the
   // live parser plus the strings it references (the parser stores them by reference)
   // and the in-RAM page-offset table.
@@ -58,14 +66,14 @@ class Section {
     // into the strings — runs while those allocations are still alive.
     PoolBytes htmlBuffer{nullptr};
     size_t htmlBufferSize = 0;
-    // One checked pool block feeds every deque node/map allocation, so an insert
+    // Checked pool blocks feed every deque node/map allocation, so an insert
     // can never reach a null allocator. Declared before the parser for teardown order.
-    PoolBytes lutStorage{nullptr};
+    LutStorage lutStorage;
     PoolArena lutArena{};
     Lut lut;
 
     // Defined in Section.cpp, where ChapterHtmlSlimParser is complete.
-    explicit BuildContext(PoolBytes lutBlock);
+    explicit BuildContext(LutStorage lutBlocks);
     std::string parsePath;
     std::string contentBase;
     std::string imageBasePath;
