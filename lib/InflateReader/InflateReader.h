@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Memory.h>
 #include <uzlib.h>
 
 #include <cstddef>
@@ -80,6 +81,7 @@ class InflateReader {
 
  private:
   uzlib_uncomp decomp = {};
-  uint8_t* ringBuffer = nullptr;  // owned contiguous ring from init(true)
+  PoolBytes ringStorage;  // owns the contiguous ring from init(true)
+  uint8_t* ringBuffer = nullptr;
   bool streamingMode = false;
 };
