@@ -16,7 +16,6 @@
 #include <freertos/semphr.h>
 
 #include <atomic>
-#include <cstdlib>
 #include <cstring>
 #include <string_view>
 #include <vector>
@@ -1529,7 +1528,7 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
     const size_t plainSize = decryptor->decryptedSize(path);
     if (plainSize > SIZE_MAX - (trailingNullByte ? 1 : 0)) return nullptr;
     const size_t total = plainSize + (trailingNullByte ? 1 : 0);
-    uint8_t* content = static_cast<uint8_t*>(malloc(total > 0 ? total : 1));
+    PoolBytes content = poolMakeBytes(total > 0 ? total : 1);
     if (!content) {
       LOG_ERR("EBP", "insufficient memory for %s (%u bytes)", path.c_str(), static_cast<unsigned>(total));
       return nullptr;
@@ -1538,7 +1537,7 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
       uint8_t* data;
       size_t capacity;
       size_t written;
-    } state{content, plainSize, 0};
+    } state{content.get(), plainSize, 0};
     auto append = [](void* context, const uint8_t* data, size_t size) {
       auto* target = static_cast<BufferSink*>(context);
       if (size > target->capacity - target->written) return false;
@@ -1547,13 +1546,12 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
       return true;
     };
     if (!decryptor->decryptToSink(path, append, &state) || state.written != plainSize) {
-      free(content);
       LOG_ERR("EBP", "content read failed for %s", path.c_str());
       return nullptr;
     }
     if (trailingNullByte) content[plainSize] = 0;
     if (size) *size = plainSize;
-    return content;
+    return content.release();
   }
 
   const auto content = ZipFile(filepath).readFileToMemory(path.c_str(), size, trailingNullByte);
