@@ -130,8 +130,7 @@ void ActivityManager::loop() {
       statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
     }
     if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
-        currentActivity->allowsFrontlightPanelGesture() &&
-        (statusBarTap || mappedInput.wasLightPanelGesture())) {
+        currentActivity->allowsFrontlightPanelGesture() && (statusBarTap || mappedInput.wasLightPanelGesture())) {
       haptic_feedback::touchAction();
       pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
       return;
