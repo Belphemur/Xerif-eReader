@@ -36,6 +36,7 @@
 #include "ChapterBuildGate.h"
 #include "ClipSelectionActivity.h"
 #include "ClippingStore.h"
+#include "CoverCache.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "DictionaryWordSelectActivity.h"
@@ -89,6 +90,7 @@
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
+#include "components/CoverGridHomeUi.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
@@ -323,6 +325,7 @@ EpubReaderActivity::~EpubReaderActivity() {
   ImageBlock::setExtractor(nullptr, nullptr);
 #ifdef BOARD_HAS_PSRAM
   ImageBlock::setPsramExtractor(nullptr, nullptr);
+  stopCoverRegenWorker();  // belt-and-braces if teardown skipped onExit()
 #endif
   // ActivityManager destroys activities with its RenderLock already held;
   // taking another here self-deadlocks (renderingMutex is non-recursive).
@@ -409,6 +412,10 @@ void EpubReaderActivity::onEnter() {
 }
 
 void EpubReaderActivity::onExit() {
+#ifdef BOARD_HAS_PSRAM
+  // One-shot cover decode must not outlive the reader activity.
+  stopCoverRegenWorker();
+#endif
 #if defined(CROSSPOINT_TTF_READER)
   // R1: transient worker lifetime — cancel + join + free before teardown.
   stopFibpWorker();
@@ -956,6 +963,35 @@ bool EpubReaderActivity::loadBook() {
 
   epub->setupCacheDir();
 
+#ifdef BOARD_HAS_PSRAM
+  // Home only shows the old thumb; schedule ONE deferred decode for the
+  // combined cache after the book is open. A valid cache needs no work; a
+  // stale/damaged file is removed now so the worker can publish a fresh one.
+  stopCoverRegenWorker();
+  // The cover grid generates at its layout-derived card height, which can
+  // differ from the theme's homeCoverHeight. Regenerate the same cache name
+  // the grid will read; non-grid themes keep the theme height.
+  int homeThumbHeight = UITheme::getInstance().hasCoverGridHome() ? CoverGridHomeUi::lastThumbHeight() : 0;
+  if (homeThumbHeight <= 0) homeThumbHeight = GUI.homeCoverThumbHeight(renderer);
+  if (homeThumbHeight <= 0) homeThumbHeight = UITheme::getInstance().getMetrics().homeCoverHeight;
+  const bool homeCropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+  const std::string combinedCoverPath = epub->getCoverCachePath(homeThumbHeight, homeCropped);
+  if (homeThumbHeight > 0 &&
+      !imagebake::coverBitmapIsValid(combinedCoverPath.c_str(), homeThumbHeight, imagebake::CoverSection::Thumb)) {
+    imagebake::discardInvalidCoverCache(combinedCoverPath.c_str(), homeThumbHeight, imagebake::CoverSection::Thumb);
+    coverRegenWorker_ = makeUniqueNoThrow<CoverCacheRegenWorker>();
+    if (coverRegenWorker_) {
+      CoverCacheRegenWorker::BeginContext ctx{};
+      snprintf(ctx.epubPath, sizeof(ctx.epubPath), "%s", bookPath.c_str());
+      ctx.thumbHeight = homeThumbHeight;
+      ctx.cropped = homeCropped;
+      if (!coverRegenWorker_->begin(ctx)) coverRegenWorker_.reset();
+    } else {
+      LOG_ERR("ERS", "Cover regen worker alloc failed — deferred cover disabled");
+    }
+  }
+#endif
+
 #if defined(CROSSPOINT_TTF_READER)
   // Native-TTF page source (design §3.5). readerFontEngine is the documented
   // rollback switch (CrossPointSettings.h): BITMAP selects the legacy Section
@@ -966,7 +1002,10 @@ bool EpubReaderActivity::loadBook() {
              : nullptr;
   if (ttf_) {
     const std::string ttfCacheDir = epub->getCachePath() + "/ficache";
-    if (!ttf_->open(bookPath.c_str(), ttfCacheDir.c_str())) {
+    // The decrypt callback ctx is owned by epub; ttf_ is torn down first
+    // (onExit and the destructor both reset it before epub).
+    if (!ttf_->open(bookPath.c_str(), ttfCacheDir.c_str(), epub->protectionByteDecrypt(),
+                    epub->protectionByteContext())) {
       LOG_ERR("ERS", "TTF runtime open failed — using legacy reader path");
       ttf_.reset();
     } else {
@@ -2399,6 +2438,17 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     }
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
       {
+#if defined(BOARD_HAS_PSRAM)
+        // A released worker can still be writing into this book's cache dir.
+        // Removing it now would fail on open temps or be repopulated after
+        // the clear; defer the action until the worker is joined.
+        if (!stopCoverRegenWorker()) {
+          LOG_ERR("ERS", "Cover regeneration still running — cache clear deferred");
+          GUI.drawPopup(renderer, tr(STR_CLEAR_CACHE_FAILED));
+          requestUpdate();
+          return;
+        }
+#endif
         RenderLock lock;
         if (epub) {
           uint16_t backupSpine = currentSpineIndex;
@@ -5702,6 +5752,7 @@ void EpubReaderActivity::updateFibpWorker(const uint32_t generation, const freei
     snprintf(ctx.cacheDir, sizeof(ctx.cacheDir), "%s/ficache", epub->getCachePath().c_str());
     snprintf(ctx.familyName, sizeof(ctx.familyName), "%s", family);
     ctx.spineCount = static_cast<uint16_t>(epub->getSpineItemsCount());
+    ctx.decryptor = epub->protectionDecryptor();
     ctx.generation = generation;
     ctx.layout = params;  // scalar fields used; the worker re-binds pointers
     fibpBegun_ = fibpWorker_->begin(ctx);
@@ -5992,6 +6043,39 @@ bool EpubReaderActivity::ttfPageTurn(const bool isForwardTurn) {
 }
 
 #endif  // CROSSPOINT_TTF_READER
+
+#if defined(BOARD_HAS_PSRAM)
+namespace {
+// RecentBooksStore is main-task owned. The worker only records the template
+// it produced; publishing happens here, after cancel() joined it.
+void publishRegeneratedCoverTemplate(const char* path, const std::string& produced) {
+  if (produced.empty()) return;
+  for (const auto& book : RECENT_BOOKS.getBooks()) {
+    if (book.path != path) continue;
+    if (book.coverBmpPath == produced) return;  // no write churn on an unchanged template
+    RECENT_BOOKS.updateBook(book.path, book.title, book.author, produced);
+    return;
+  }
+}
+}  // namespace
+
+bool EpubReaderActivity::stopCoverRegenWorker() {
+  if (coverRegenWorker_ == nullptr) return true;
+  if (coverRegenWorker_->cancel()) {
+    // Copy the result before the object dies; on a join timeout nobody
+    // publishes — the generated cache file is still validated on next load.
+    const std::string produced = coverRegenWorker_->producedTemplate();
+    const std::string path = coverRegenWorker_->bookPath();
+    coverRegenWorker_.reset();
+    publishRegeneratedCoverTemplate(path.c_str(), produced);
+    return true;
+  }
+  // The task still touches this object: release without destroying.
+  LOG_ERR("ERS", "Cover regen worker did not stop — releasing without destroy");
+  (void)coverRegenWorker_.release();
+  return false;
+}
+#endif
 
 bool EpubReaderActivity::saveFinishedProgress() {
   // Terminal record: spine == spineCount means the book is read past its

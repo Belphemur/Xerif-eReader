@@ -24,6 +24,9 @@
 #include "TouchLongPressMode.h"
 #include "components/OptionPopup.h"
 #include "vocabulary/VocabularyStore.h"
+#ifdef BOARD_HAS_PSRAM
+#include "CoverCacheRegenWorker.h"
+#endif
 #if defined(CROSSPOINT_TTF_READER)
 #include "FibpPrefetchWorker.h"
 #include "ImagePredecodeWorker.h"
@@ -48,6 +51,12 @@ class EpubReaderActivity final : public ReaderActivity {
   // Reused for this reader's lifetime; never consumes internal RAM.
   HalMemory::PsramBuffer grayPlanes;
   size_t grayPlaneCapacity = 0;
+  // One deferred cover-cache regeneration per book open; stopped on exit.
+  std::unique_ptr<CoverCacheRegenWorker> coverRegenWorker_;
+  // A wedged join releases ownership without destroying the task-owned object.
+  // Returns false when the task survived the join timeout; callers that need
+  // an empty cache dir must defer their work.
+  bool stopCoverRegenWorker();
 #endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;

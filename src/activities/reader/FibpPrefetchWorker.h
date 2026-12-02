@@ -23,11 +23,13 @@
 
 #if defined(CROSSPOINT_TTF_READER)
 
+#include <ContentProtection.h>
 #include <esp_heap_caps.h>
 #include <layout/ChapterLayout.h>
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -67,6 +69,9 @@ class FibpPrefetchWorker {
     char epubPath[kEpubPathCap] = {};
     char cacheDir[kCacheDirCap] = {};
     char familyName[kFamilyCap] = {};
+    // Non-owning callback pointers need a matching owner: the worker keeps
+    // this shared_ptr so a wedged/leaked task cannot outlive the decryptor.
+    std::shared_ptr<freeink::content::ContentDecryptor> decryptor;
     uint16_t spineCount = 0;
     uint32_t generation = 0;
     LayoutParams layout{};  // scalar fields only; pointers re-bound
@@ -268,6 +273,9 @@ class FibpPrefetchWorker {
   uint32_t paramGen_ = 0;  // guarded by paramsMux_ (set lock-free only in begin, pre-spawn)
 
   // Worker-thread build state.
+  // Keeps byteDecryptFn()/byteDecryptContext() valid even when the reader
+  // releases Epub before an unjoinable worker is intentionally leaked.
+  std::shared_ptr<freeink::content::ContentDecryptor> decryptor_;
   std::unique_ptr<TtfBookRuntime> runtime_;
   std::vector<uint8_t> failed_;  // 1 per spine that hard-failed this book
   std::vector<uint16_t> queue_;  // pending spine indices (worker-local)

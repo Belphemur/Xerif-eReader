@@ -42,7 +42,9 @@ class Epub {
   std::vector<std::string> cssFiles;
   // Optional encrypted-entry accessor. Entries are decoded in memory and stay
   // encrypted at rest. Null when the accessor is not needed or unavailable.
-  std::unique_ptr<freeink::content::ContentDecryptor> decryptor;
+  // Shared with the FIBP worker: its callback ctx must outlive a wedged
+  // worker that was intentionally released alive at teardown.
+  std::shared_ptr<freeink::content::ContentDecryptor> decryptor;
   // User-presentable reason the encrypted-entry accessor could not be opened.
   std::string protectionError;
   // Set by the thumb/cover generate calls (see lastThumbTemplate()).
@@ -52,7 +54,8 @@ class Epub {
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
                        bool metadataOnly = false, ZipFile* sharedZip = nullptr, bool normalizeLookup = false,
                        bool* noCoverPathFound = nullptr);
-  bool generateThumbBmpForCover(int height, const std::string& coverImageHref, bool sleepCoverCropped) const;
+  bool generateThumbBmpForCover(int height, const std::string& coverImageHref, bool sleepCoverCropped,
+                                bool allowCombined = true) const;
   bool openProtection();
   bool parseTocNcxFile(ZipFile* sharedZip) const;
   bool parseTocNavFile(ZipFile* sharedZip) const;
@@ -73,6 +76,14 @@ class Epub {
   const std::string& getPath() const;
   // Empty unless the encrypted-entry accessor failed to open.
   const std::string& getProtectionError() const { return protectionError; }
+  // Byte-level view of the same protected book for the TTF BookSource adapter.
+  // Both pointers are null for plain books and stay valid while this Epub lives.
+  freeink::content::ContentByteDecryptFn protectionByteDecrypt() const {
+    return decryptor ? decryptor->byteDecryptFn() : nullptr;
+  }
+  void* protectionByteContext() const { return decryptor ? decryptor->byteDecryptContext() : nullptr; }
+  // Shared owner for background readers; null for plain books.
+  std::shared_ptr<freeink::content::ContentDecryptor> protectionDecryptor() const { return decryptor; }
   const std::string& getTitle() const;
   const std::string& getAuthor() const;
   const std::string& getLanguage() const;
@@ -84,6 +95,9 @@ class Epub {
   std::string getThumbBmpPath(bool sleepCoverCropped) const;
   std::string getThumbBmpPath(int height) const;
   bool generateThumbBmp(int height, bool sleepCoverCropped) const;
+  // Legacy-only fallback for the background regeneration worker: the
+  // combined-cache attempt already failed once for this open.
+  bool generateLegacyThumb(int height, bool sleepCoverCropped) const;
   // Locate the cover without building spine, TOC, or reading caches.
   bool generateThumbBmpFromSource(int height, bool sleepCoverCropped);
 #ifdef BOARD_HAS_PSRAM
@@ -99,6 +113,12 @@ class Epub {
   // [HEIGHT]-substitutable template for the RecentBook cover path (the
   // same shape UITheme::getCoverThumbPath substitutes into).
   std::string getCoverCacheTemplate(bool cropped) const;
+  // Accept only a usable thumb before returning from an existence check.
+  // A stale invalid combined file is removed; an existing legacy thumb is
+  // migrated when `allowMigration` and metadata are available, otherwise
+  // kept as-is. Home passes false so it never decodes on the render path.
+  // On true, lastThumbTemplate() names the shape that actually exists.
+  bool ensureUsableThumb(int thumbHeight, bool cropped, bool allowMigration = true) const;
 #endif
   // The thumb template the last generate* call actually produced (empty
   // before any generation on this instance): the combined cover cache on

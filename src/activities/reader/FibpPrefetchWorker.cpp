@@ -272,6 +272,7 @@ bool FibpPrefetchWorker::begin(const BeginContext& ctx) {
   snprintf(familyName_, sizeof(familyName_), "%s", ctx.familyName);
   snprintf(language_, sizeof(language_), "%s", ctx.layout.language != nullptr ? ctx.layout.language : "en");
   spineCount_ = ctx.spineCount;
+  decryptor_ = ctx.decryptor;
   gen_.store(ctx.generation, std::memory_order_release);
   notifiedSpine_.store(fibp::kNoChapter, std::memory_order_release);
   copyScalarParams(ctx.layout);
@@ -548,6 +549,7 @@ bool FibpPrefetchWorker::cancel() {
   taskCreated_ = false;
   if (runtime_ != nullptr) runtime_->close();
   runtime_.reset();
+  decryptor_.reset();
   teardownFaces();
   resumeSpine_.store(fibp::kNoChapter, std::memory_order_release);
   queue_.clear();
@@ -565,7 +567,11 @@ bool FibpPrefetchWorker::cancel() {
 void FibpPrefetchWorker::taskTrampoline(void* arg) { static_cast<FibpPrefetchWorker*>(arg)->run(); }
 
 void FibpPrefetchWorker::run() {
-  if (!runtime_->open(epubPath_, cacheDir_)) {
+  // decryptor_ is owned by this worker: it keeps the callback context alive
+  // even if the reader releases Epub while an unjoinable task is leaked.
+  const auto decrypt = decryptor_ ? decryptor_->byteDecryptFn() : nullptr;
+  void* decryptCtx = decryptor_ ? decryptor_->byteDecryptContext() : nullptr;
+  if (!runtime_->open(epubPath_, cacheDir_, decrypt, decryptCtx)) {
     LOG_ERR("PREF", "Runtime open failed — worker done");
     running_.store(false, std::memory_order_release);
     task_ = nullptr;

@@ -5,6 +5,7 @@
 discussion); this document records the owner-settled design as built.
 
 > **Superseded (in part) by the as-built ADR: [2026-11-25-image-pipeline-adr.md](2026-11-25-image-pipeline-adr.md) — the current image pipeline (blue-noise bake, DPID, JPEGDEC, shared bake core).**
+> **Home-thumb section superseded by [2026-12-01-home-thumb-atkinson.md](2026-12-01-home-thumb-atkinson.md)** — the 1-bit home thumb uses legacy Atkinson again; the rest of this record stays as history.
 **Date:** 2026-11-20/21. **Author:** Antoine Aflalo (Belphemur).
 
 ## 1. Problem

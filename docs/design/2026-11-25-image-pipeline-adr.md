@@ -4,6 +4,8 @@ Date: 2026-11-25
 Author: Antoine Aflalo (Belphemur)
 Status: Accepted (as-built; verified against develop at `db2c7319` + the pinned freeink-sdk)
 
+**Home-thumb amendment:** the 1-bit home-thumb bake is superseded by [2026-12-01-home-thumb-atkinson.md](2026-12-01-home-thumb-atkinson.md); the 2-bit cover, sleep cover and reader page images stay as recorded here.
+
 **Supersedes** the whole TTF image design chain — their decisions are folded here;
 the files stay as the history of *why* each call was made:
 

@@ -185,6 +185,13 @@ bool coverBitmapIsValid(const char* path, const int thumbHeight, const CoverSect
   return validateCoverCache(probe, nameHeight, nameCropped, section, entry);
 }
 
+bool discardInvalidCoverCache(const char* path, const int thumbHeight, const CoverSection section) {
+  if (!Storage.exists(path)) return false;
+  if (coverBitmapIsValid(path, thumbHeight, section)) return false;
+  LOG_DBG("CC", "Discarding invalid cover cache: %s", path);
+  return Storage.remove(path);
+}
+
 bool assembleCoverCache(const char* finalPath, const char* thumbTmpPath, const uint16_t thumbW, const uint16_t thumbH,
                         const char* coverTmpPath, const uint16_t coverW, const uint16_t coverH, const int thumbHeight,
                         const bool cropped) {
@@ -206,8 +213,11 @@ bool assembleCoverCache(const char* finalPath, const char* thumbTmpPath, const u
     return false;
   }
 
+  // Stage next to the caller's unique section temps, not at a shared
+  // <final>.t: overlapping generations of one book must never write the
+  // same staging file. The final publish still replaces the file atomically.
   char tmpPath[280];
-  if (snprintf(tmpPath, sizeof(tmpPath), "%s.t", finalPath) >= static_cast<int>(sizeof(tmpPath))) return false;
+  if (snprintf(tmpPath, sizeof(tmpPath), "%s.asm", thumbTmpPath) >= static_cast<int>(sizeof(tmpPath))) return false;
 
   const CoverSectionEntry thumbEntry{kCoverPrefixBytes, thumbLen, thumbW, thumbH};
   const CoverSectionEntry coverEntry{static_cast<uint32_t>(kCoverPrefixBytes + thumbLen), coverLen, coverW, coverH};

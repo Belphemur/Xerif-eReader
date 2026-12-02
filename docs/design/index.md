@@ -5,7 +5,7 @@ folder — **do not hand-edit**; edit the record, then run
 `python3 scripts/build_design_index.py`. The repo-root `AGENTS.md` links
 here and is not updated per record.
 
-**58 top-level records.** One file per decision
+**59 top-level records.** One file per decision
 (`YYYY-MM-DD-topic.md`); the date+slug is the identity — never renumber
 or reuse one. A superseding decision is a NEW record that flips the old
 one's Status to superseded; accepted records are never rewritten in
@@ -57,6 +57,7 @@ way it is.
 | [2026-11-23-content-aware-ci.md](2026-11-23-content-aware-ci.md) | ADR: Content-aware CI / merge gate | 2026-11-23 |
 | [2026-11-25-image-pipeline-adr.md](2026-11-25-image-pipeline-adr.md) | ADR: X4 Pro Image Pipeline — Blue-Noise Tone Bake in Linear Light | 2026-11-25 |
 | [2026-11-26-ttf-image-next-chapter-sighting.md](2026-11-26-ttf-image-next-chapter-sighting.md) | TTF image predecode — next-chapter sighting (chapter-boundary warm caches) | 2026-11-26 |
+| [2026-12-01-home-thumb-atkinson.md](2026-12-01-home-thumb-atkinson.md) | Home Thumb Bake — Legacy Atkinson for the 1-bit Section | 2026-12-01 |
 | [2026-12-02-cover-cache-lifecycle.md](2026-12-02-cover-cache-lifecycle.md) | Cover Cache Lifecycle — Show the Old, Regenerate in the Background on Open | 2026-12-02 |
 
 ## Draft / pending

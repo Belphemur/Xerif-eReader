@@ -489,12 +489,13 @@ static bool pngToBmpStreamCoreImpl(SourceView& pngFile, Print& bmpOut, int targe
   const bool dual = thumbOut != nullptr;
   if (dual) {
     // The thumb is always 1-bit crop (the home card geometry, design
-    // 2026-11-20 section 3): same scanlines, its own box scaler.
+    // 2026-11-20 section 3): same scanlines, its own box scaler. Home
+    // thumbs use the legacy Atkinson dither (issue #351, 2026-12-01).
     int thumbW;
     int thumbH;
     if (!calculateBmpOutputSize(static_cast<int>(width), static_cast<int>(height), thumbTargetWidth, thumbTargetHeight,
                                 true, thumbW, thumbH) ||
-        !output2.begin(*thumbOut, thumbW, thumbH, true, false, BmpBake::BlueNoise)) {
+        !output2.begin(*thumbOut, thumbW, thumbH, true, false, BmpBake::Legacy)) {
       return false;
     }
     if (!scaler2.begin(static_cast<int>(width), static_cast<int>(height), output2)) return false;
