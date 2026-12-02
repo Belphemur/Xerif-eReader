@@ -78,3 +78,38 @@ TEST(SectionBoundedLut, AllocationPastTheArenaReturnsNull) {
 TEST(SectionBoundedLut, ExhaustedReserveFailsBuildWithoutConstructingTheDeque) {
   EXPECT_EQ(SectionLutTestAccess::makeBuild(&failLutReserve), nullptr);
 }
+
+// The Section cap callback requests a parser stop when the LUT is full. Pin that
+// the trailing page emitted by finishParse() therefore fails the finalize path
+// instead of being committed with a hole in the section.
+TEST(SectionBoundedLut, CapStopDuringFinalFlushFailsFinalize) {
+  constexpr char kHtml[] = "<html><body><p>Tail text</p></body></html>";
+  GfxRenderer renderer;
+  ChapterHtmlSlimParser* parserPtr = nullptr;
+  bool inFinalFlush = false;
+  int pagesDuringFinalFlush = 0;
+  ChapterHtmlSlimParser parser(
+      nullptr, "unused.xhtml", renderer, 0, 1.0f, false, 0, 400, 600, false, false,
+      [&](std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t) {
+        if (!inFinalFlush) return;
+        ++pagesDuringFinalFlush;
+        // Section's LUT-cap callback requests the same stop when it drops a page.
+        if (parserPtr) parserPtr->requestStop();
+      },
+      /*embeddedStyle=*/false, "", "", 0, {}, nullptr, nullptr);
+  parserPtr = &parser;
+  parser.parseFromMemory(reinterpret_cast<const uint8_t*>(kHtml), sizeof(kHtml) - 1);
+
+  ASSERT_TRUE(parser.beginParse());
+  ChapterHtmlSlimParser::ParseStatus status;
+  do {
+    status = parser.parseStep();
+    ASSERT_NE(status, ChapterHtmlSlimParser::ParseStatus::Error);
+  } while (status == ChapterHtmlSlimParser::ParseStatus::More);
+  ASSERT_EQ(status, ChapterHtmlSlimParser::ParseStatus::Done);
+  ASSERT_EQ(pagesDuringFinalFlush, 0);
+
+  inFinalFlush = true;
+  EXPECT_FALSE(parser.finishParse());
+  EXPECT_EQ(pagesDuringFinalFlush, 1);
+}
