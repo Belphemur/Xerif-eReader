@@ -76,6 +76,7 @@ void wipeBytes(uint8_t* p, size_t len) {
   while (len-- != 0) *out++ = 0;
 }
 
+#if defined(CROSSPOINT_TTF_READER)
 struct RegionCollector {
   ProtectedBook::CipherRegion* out;
   size_t capacity;
@@ -91,6 +92,7 @@ void collectCipherRegion(void* ctx, const ProtectedBook::CipherRegion& region) {
     collector->overflow = true;
   }
 }
+#endif  // CROSSPOINT_TTF_READER
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
 constexpr uint32_t kByteDecryptChunk = 512;
@@ -320,9 +322,11 @@ std::unique_ptr<ContentDecryptor> openProtectedBook(const std::string& epubPath,
     }
   }
 
+#if defined(CROSSPOINT_TTF_READER)
   // Map the encrypted byte ranges once at open. One 24-byte record per
   // encrypted entry; the sorted table is read-only for the rest of the
-  // session and freed with the decryptor.
+  // session and freed with the decryptor. Only the TTF/FIBP byte seam reads
+  // this table; the legacy path decrypts entries through decryptToSink().
   const size_t regionCount = book->encryptedEntryCount();
   if (regionCount == 0) {
     LOG_ERR("CPRO", "Protected book has no encrypted byte ranges");
@@ -357,6 +361,13 @@ std::unique_ptr<ContentDecryptor> openProtectedBook(const std::string& epubPath,
   }
   auto decryptor = makeUniqueNoThrow<ProtectedBookDecryptor>(epubPath, std::move(book), key, keyLen, std::move(regions),
                                                              regionCount, std::move(scratch));
+#else
+  // Non-TTF builds have no byte-seam consumer: skip the region enumeration
+  // and the 1-4 KiB scratch so a legacy-readable book is not rejected by
+  // setup it can never use.
+  auto decryptor = makeUniqueNoThrow<ProtectedBookDecryptor>(
+      epubPath, std::move(book), key, keyLen, std::unique_ptr<ProtectedBook::CipherRegion[]>(), 0, PoolBytes());
+#endif
   if (!decryptor) err = "out of memory";
   return decryptor;
 }
