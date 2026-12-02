@@ -34,9 +34,17 @@
 
 namespace {
 
+// Persist the shape that actually exists; a stale template otherwise keeps
+// resolving to a dead file on every later home load.
+void rememberCoverTemplate(RecentBook& book, const std::string& produced) {
+  if (produced.empty() || produced == book.coverBmpPath) return;
+  book.coverBmpPath = produced;
+  RECENT_BOOKS.updateBook(book.path, book.title, book.author, produced);
+}
+
 // A persisted cover template can point at a combined cache whose revision
-// letter no longer matches the running firmware. Reject it before the
-// existence shortcut so the normal generation path rebuilds it once.
+// letter no longer matches the running firmware. Treat that file as absent
+// (remove it) before the existence shortcut so generation actually runs.
 bool coverFileUsable(const std::string& templatePath, const int height) {
   const std::string path = UITheme::getCoverThumbPath(templatePath, height);
   if (!Storage.exists(path.c_str())) return false;
@@ -44,7 +52,10 @@ bool coverFileUsable(const std::string& templatePath, const int height) {
   const size_t slash = path.rfind('/');
   const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
   if (name.rfind("cover_c", 0) == 0) {
-    return imagebake::coverBitmapIsValid(path.c_str(), height, imagebake::CoverSection::Thumb);
+    if (!imagebake::coverBitmapIsValid(path.c_str(), height, imagebake::CoverSection::Thumb)) {
+      imagebake::discardInvalidCoverCache(path.c_str(), height, imagebake::CoverSection::Thumb);
+      return false;
+    }
   }
 #endif
   return true;
@@ -181,23 +192,17 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     }
     book.coverBmpPath = epub->getThumbBmpPath(homeSleepCoverCropped());
 #if defined(BOARD_HAS_PSRAM)
-    // JPG/PNG-covered books carry their thumb inside the combined cover
-    // cache (Amendment B.1) — a constructor-only Epub cannot know the cover
-    // kind, so probe both shapes before deciding to regenerate.
-    {
-      const std::string coverCachePath = epub->getCoverCachePath(height, homeSleepCoverCropped());
-      // Validate before accepting the hit: a stale or damaged cache would
-      // otherwise satisfy the exists() shortcut forever while openCoverBitmap
-      // rejects it at draw time — the cover stays missing on every grid load.
-      // Falling through regenerates over the stale file.
-      if (Storage.exists(coverCachePath.c_str()) &&
-          imagebake::coverBitmapIsValid(coverCachePath.c_str(), height, imagebake::CoverSection::Thumb)) {
-        book.coverBmpPath = epub->getCoverCacheTemplate(homeSleepCoverCropped());
-        return;
-      }
+    // Use the same validate/repair/migrate path as the book-open thumb
+    // generation. Loading metadata here lets an existing legacy thumb migrate
+    // to the combined cache instead of taking the early return forever.
+    epub->load(false, true);
+    if (epub->ensureUsableThumb(height, homeSleepCoverCropped())) {
+      rememberCoverTemplate(book, epub->lastThumbTemplate());
+      return;
     }
-#endif
+#else
     if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
+#endif
 
     // A text book without a companion cover has nothing to generate; skip the
     // popup (upstream #4600). Generation re-probes the companion so it can
@@ -209,10 +214,8 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
 
     showLoadingOnce();
     if (epub->generateThumbBmpFromSource(height, homeSleepCoverCropped())) {
-      // Adopt the template the generation actually produced (combined cover
-      // cache on PSRAM builds, legacy thumb otherwise) so the exists check
-      // above passes on the next frame.
-      if (!epub->lastThumbTemplate().empty()) book.coverBmpPath = epub->lastThumbTemplate();
+      // Adopt and persist the template the generation actually produced.
+      rememberCoverTemplate(book, epub->lastThumbTemplate());
       return;
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -274,11 +277,7 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
             // combined cover cache on PSRAM builds, the legacy thumb
             // otherwise (a stale persisted template would re-open as
             // missing forever).
-            const std::string& produced = epub.lastThumbTemplate();
-            if (!produced.empty() && produced != book.coverBmpPath) {
-              book.coverBmpPath = produced;
-              RECENT_BOOKS.updateBook(book.path, book.title, book.author, produced);
-            }
+            rememberCoverTemplate(book, epub.lastThumbTemplate());
           } else {
             RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
             book.coverBmpPath = "";

@@ -1181,11 +1181,13 @@ bool Epub::generateCoverCache(const int thumbHeight, const bool cropped) const {
 
   const std::string finalPath = getCoverCachePath(thumbHeight, cropped);
   if (finalPath.empty()) return false;
-  if (Storage.exists(finalPath.c_str()) &&
-      imagebake::coverBitmapIsValid(finalPath.c_str(), thumbHeight, imagebake::CoverSection::Thumb)) {
+  if (imagebake::coverBitmapIsValid(finalPath.c_str(), thumbHeight, imagebake::CoverSection::Thumb)) {
     lastThumbTemplate_ = getCoverCacheTemplate(cropped);
     return true;
   }
+  // A file with the previous revision letter (or any damaged combined file)
+  // must not keep the generation path from publishing a fresh one.
+  imagebake::discardInvalidCoverCache(finalPath.c_str(), thumbHeight, imagebake::CoverSection::Thumb);
 
   // One decode streams BOTH sections into their temp files (the decode
   // interleaves row flushes between the two scalers, so the sections cannot
@@ -1249,6 +1251,31 @@ bool Epub::generateCoverCache(const int thumbHeight, const bool cropped) const {
   lastThumbTemplate_ = getCoverCacheTemplate(cropped);
   return true;
 }
+
+bool Epub::ensureUsableThumb(const int height, const bool cropped) const {
+  const std::string combinedPath = getCoverCachePath(height, cropped);
+  if (!combinedPath.empty()) {
+    if (imagebake::coverBitmapIsValid(combinedPath.c_str(), height, imagebake::CoverSection::Thumb)) {
+      lastThumbTemplate_ = getCoverCacheTemplate(cropped);
+      return true;
+    }
+    imagebake::discardInvalidCoverCache(combinedPath.c_str(), height, imagebake::CoverSection::Thumb);
+  }
+
+  const std::string legacyPath = getThumbBmpPath(height);
+  if (!Storage.exists(legacyPath.c_str())) return false;
+  lastThumbTemplate_ = cachePath + "/thumb_[HEIGHT].bmp";
+  // The legacy BMP still works. Migrating it is best-effort: failure keeps
+  // the existing thumbnail and its template instead of decoding over it.
+  if (bookMetadataCache && bookMetadataCache->isLoaded()) {
+    const auto& href = bookMetadataCache->coreMetadata.coverItemHref;
+    if ((FsHelpers::hasJpgExtension(href) || FsHelpers::hasPngExtension(href)) && !FsHelpers::hasGifExtension(href) &&
+        generateCoverCache(height, cropped)) {
+      return true;
+    }
+  }
+  return true;
+}
 #endif  // BOARD_HAS_PSRAM
 
 std::string Epub::lastThumbTemplate() const { return lastThumbTemplate_; }
@@ -1274,40 +1301,16 @@ std::string Epub::getThumbBmpPath(const bool sleepCoverCropped) const {
 std::string Epub::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
 
 bool Epub::generateThumbBmp(const int height, const bool sleepCoverCropped) const {
-  const std::string legacyTemplate = cachePath + "/thumb_[HEIGHT].bmp";
-  // Already generated, return true. A book opened with cached metadata may
-  // have been handed the combined-cache template, so report the shape that
-  // actually exists rather than leaving the caller with an unresolvable path.
+#if defined(BOARD_HAS_PSRAM)
+  // Validate before accepting any existing cache. The helper removes a
+  // stale combined file and reports the template that really resolves.
+  if (ensureUsableThumb(height, sleepCoverCropped)) return true;
+#else
   if (Storage.exists(getThumbBmpPath(height).c_str())) {
-    lastThumbTemplate_ = legacyTemplate;
-    bool regenerate = false;
-#if defined(BOARD_HAS_PSRAM)
-    // A legacy CP 2.0 cache has only thumb_<h>.bmp. If the cover art can
-    // produce a combined cache and that file is missing, regenerate so the
-    // template handed out on book open resolves to a real file.
-    if (bookMetadataCache && bookMetadataCache->isLoaded()) {
-      const auto& href = bookMetadataCache->coreMetadata.coverItemHref;
-      if (FsHelpers::hasJpgExtension(href) || FsHelpers::hasPngExtension(href)) {
-        const std::string combinedPath = getCoverCachePath(height, sleepCoverCropped);
-        if (!combinedPath.empty() &&
-            imagebake::coverBitmapIsValid(combinedPath.c_str(), height, imagebake::CoverSection::Thumb)) {
-          lastThumbTemplate_ = getCoverCacheTemplate(sleepCoverCropped);
-        } else {
-          regenerate = true;
-        }
-      }
-    }
-#endif
-    if (!regenerate) return true;
-#if defined(BOARD_HAS_PSRAM)
-    // Migration is optional: the existing legacy BMP still works. Attempt
-    // only the combined-cache generation so a read/decode failure cannot
-    // overwrite it, and keep the legacy template when the migration fails.
-    if (generateCoverCache(height, sleepCoverCropped)) return true;
-    lastThumbTemplate_ = legacyTemplate;
-#endif
+    lastThumbTemplate_ = cachePath + "/thumb_[HEIGHT].bmp";
     return true;
   }
+#endif
 
   if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
     LOG_ERR("EBP", "Cannot generate thumb BMP, cache not loaded");
@@ -1318,10 +1321,14 @@ bool Epub::generateThumbBmp(const int height, const bool sleepCoverCropped) cons
 }
 
 bool Epub::generateThumbBmpFromSource(const int height, const bool sleepCoverCropped) {
+#if defined(BOARD_HAS_PSRAM)
+  if (ensureUsableThumb(height, sleepCoverCropped)) return true;
+#else
   if (Storage.exists(getThumbBmpPath(height).c_str())) {
     lastThumbTemplate_ = cachePath + "/thumb_[HEIGHT].bmp";
     return true;
   }
+#endif
   if (Txt::isTxtOrMd(filepath)) {
     std::string companionCover = Txt::findCompanionCoverImage(filepath);
     if (companionCover.empty()) return false;

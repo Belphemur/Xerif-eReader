@@ -182,6 +182,25 @@ TEST_F(CoverCacheTest, CombinedFileContractAssemblyAndDirectory) {
   EXPECT_TRUE(imagebake::coverBitmapIsValid(path, 0, imagebake::CoverSection::Cover));
 }
 
+TEST_F(CoverCacheTest, DiscardInvalidCacheTreatsStaleRevisionAsAbsent) {
+  char path[64];
+  ASSERT_TRUE(coverPath(path, sizeof(path)));
+  ASSERT_TRUE(assemble(path));
+
+  // A valid file is never removed — no regeneration churn on every boot.
+  EXPECT_FALSE(imagebake::discardInvalidCoverCache(path, kThumbHeight, imagebake::CoverSection::Thumb));
+  EXPECT_TRUE(Storage.exists(path));
+
+  // A letter-'c' file under a running 'd' firmware fails validation and is
+  // removed so the caller's exists-check no longer reports a usable cache.
+  const std::string stale =
+      std::string("CPc") + std::string("\x00\x00\x00\x00", 4) + std::string("\xF0\x00\x20\x01", 4);
+  Storage.files[path] = stale;
+  EXPECT_TRUE(imagebake::discardInvalidCoverCache(path, kThumbHeight, imagebake::CoverSection::Thumb));
+  EXPECT_FALSE(Storage.exists(path));
+  EXPECT_FALSE(imagebake::discardInvalidCoverCache(path, kThumbHeight, imagebake::CoverSection::Thumb));
+}
+
 TEST_F(CoverCacheTest, AssemblyFailureLeavesNoFileAndKeepsPrevious) {
   char path[64];
   ASSERT_TRUE(coverPath(path, sizeof(path)));

@@ -109,6 +109,11 @@ class Epub {
   // [HEIGHT]-substitutable template for the RecentBook cover path (the
   // same shape UITheme::getCoverThumbPath substitutes into).
   std::string getCoverCacheTemplate(bool cropped) const;
+  // Accept only a usable thumb before returning from an existence check.
+  // A stale invalid combined file is removed; an existing legacy thumb is
+  // migrated when metadata is available, otherwise kept as-is. On true,
+  // lastThumbTemplate() names the shape that actually exists.
+  bool ensureUsableThumb(int thumbHeight, bool cropped) const;
 #endif
   // The thumb template the last generate* call actually produced (empty
   // before any generation on this instance): the combined cover cache on

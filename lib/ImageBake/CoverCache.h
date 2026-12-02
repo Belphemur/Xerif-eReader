@@ -83,6 +83,11 @@ bool openCoverBitmap(const char* moduleName, const char* path, int thumbHeight, 
 // Non-opening validity probe (existence checks on the generation paths).
 bool coverBitmapIsValid(const char* path, int thumbHeight, CoverSection section);
 
+// Treat an existing file that fails that probe as absent: remove it so the
+// caller's generation path can publish a fresh file. Valid files, legacy
+// BMPs and missing files are untouched. Returns true when a file was removed.
+bool discardInvalidCoverCache(const char* path, int thumbHeight, CoverSection section);
+
 // Assemble + publish the combined file from two completed section temp
 // files: identity header + directory + section bytes, .tmp staging, then
 // the FAT publish. `thumbW/thumbH` and `coverW/coverH` are the BMP payload

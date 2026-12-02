@@ -185,6 +185,13 @@ bool coverBitmapIsValid(const char* path, const int thumbHeight, const CoverSect
   return validateCoverCache(probe, nameHeight, nameCropped, section, entry);
 }
 
+bool discardInvalidCoverCache(const char* path, const int thumbHeight, const CoverSection section) {
+  if (!Storage.exists(path)) return false;
+  if (coverBitmapIsValid(path, thumbHeight, section)) return false;
+  LOG_DBG("CC", "Discarding invalid cover cache: %s", path);
+  return Storage.remove(path);
+}
+
 bool assembleCoverCache(const char* finalPath, const char* thumbTmpPath, const uint16_t thumbW, const uint16_t thumbH,
                         const char* coverTmpPath, const uint16_t coverW, const uint16_t coverH, const int thumbHeight,
                         const bool cropped) {
