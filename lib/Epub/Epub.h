@@ -54,7 +54,8 @@ class Epub {
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
                        bool metadataOnly = false, ZipFile* sharedZip = nullptr, bool normalizeLookup = false,
                        bool* noCoverPathFound = nullptr);
-  bool generateThumbBmpForCover(int height, const std::string& coverImageHref, bool sleepCoverCropped) const;
+  bool generateThumbBmpForCover(int height, const std::string& coverImageHref, bool sleepCoverCropped,
+                                bool allowCombined = true) const;
   bool openProtection();
   bool parseTocNcxFile(ZipFile* sharedZip) const;
   bool parseTocNavFile(ZipFile* sharedZip) const;
@@ -94,6 +95,9 @@ class Epub {
   std::string getThumbBmpPath(bool sleepCoverCropped) const;
   std::string getThumbBmpPath(int height) const;
   bool generateThumbBmp(int height, bool sleepCoverCropped) const;
+  // Legacy-only fallback for the background regeneration worker: the
+  // combined-cache attempt already failed once for this open.
+  bool generateLegacyThumb(int height, bool sleepCoverCropped) const;
   // Locate the cover without building spine, TOC, or reading caches.
   bool generateThumbBmpFromSource(int height, bool sleepCoverCropped);
 #ifdef BOARD_HAS_PSRAM

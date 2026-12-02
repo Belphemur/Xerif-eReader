@@ -67,7 +67,10 @@ void CoverCacheRegenWorker::run() {
         if (epub->load(/*buildIfMissing=*/false, /*skipLoadingCss=*/true) && !cancel_.load(std::memory_order_acquire)) {
           bool ok = epub->generateCoverCache(thumbHeight_, cropped_);
           if (!ok && !cancel_.load(std::memory_order_acquire)) {
-            ok = epub->generateThumbBmpFromSource(thumbHeight_, cropped_);
+            // One combined attempt per open (lifecycle ADR decision 3).
+            // generateThumbBmpFromSource would call generateCoverCache again;
+            // the legacy fallback reuses the already-loaded metadata instead.
+            ok = epub->generateLegacyThumb(thumbHeight_, cropped_);
           }
           if (ok && !cancel_.load(std::memory_order_acquire)) {
             // The owner reads this only after cancel() joins the task. The

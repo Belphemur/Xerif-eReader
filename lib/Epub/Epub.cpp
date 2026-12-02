@@ -1327,6 +1327,12 @@ bool Epub::generateThumbBmp(const int height, const bool sleepCoverCropped) cons
   return generateThumbBmpForCover(height, bookMetadataCache->coreMetadata.coverItemHref, sleepCoverCropped);
 }
 
+bool Epub::generateLegacyThumb(const int height, const bool sleepCoverCropped) const {
+  if (!bookMetadataCache || !bookMetadataCache->isLoaded()) return false;
+  return generateThumbBmpForCover(height, bookMetadataCache->coreMetadata.coverItemHref, sleepCoverCropped,
+                                  /*allowCombined=*/false);
+}
+
 bool Epub::generateThumbBmpFromSource(const int height, const bool sleepCoverCropped) {
 #if defined(BOARD_HAS_PSRAM)
   if (ensureUsableThumb(height, sleepCoverCropped)) return true;
@@ -1372,8 +1378,8 @@ bool Epub::generateThumbBmpFromSource(const int height, const bool sleepCoverCro
   return generateThumbBmpForCover(height, metadata->coverItemHref, sleepCoverCropped);
 }
 
-bool Epub::generateThumbBmpForCover(const int height, const std::string& coverImageHref,
-                                    const bool sleepCoverCropped) const {
+bool Epub::generateThumbBmpForCover(const int height, const std::string& coverImageHref, const bool sleepCoverCropped,
+                                    [[maybe_unused]] const bool allowCombined) const {
   if (coverImageHref.empty()) {
     LOG_DBG("EBP", "No known cover image for thumbnail");
   } else {
@@ -1389,7 +1395,7 @@ bool Epub::generateThumbBmpForCover(const int height, const std::string& coverIm
 #if defined(BOARD_HAS_PSRAM)
       // Combined cover cache first (Amendment B.1); GIF companions and any
       // decode failure fall back to the legacy per-surface BMP below.
-      if (FsHelpers::hasJpgExtension(companion) || FsHelpers::hasPngExtension(companion)) {
+      if (allowCombined && (FsHelpers::hasJpgExtension(companion) || FsHelpers::hasPngExtension(companion))) {
         if (generateCoverCache(height, sleepCoverCropped)) return true;
         LOG_DBG("EBP", "Cover cache generation failed, falling back to legacy thumb BMP");
       }
@@ -1405,7 +1411,7 @@ bool Epub::generateThumbBmpForCover(const int height, const std::string& coverIm
     // Combined cover cache first (Amendment B.1): one decode emits BOTH the
     // thumb section and the sleep cover section. Falls back to the legacy
     // thumb BMP on GIF covers or any failure.
-    if (FsHelpers::hasJpgExtension(coverImageHref) || FsHelpers::hasPngExtension(coverImageHref)) {
+    if (allowCombined && (FsHelpers::hasJpgExtension(coverImageHref) || FsHelpers::hasPngExtension(coverImageHref))) {
       if (generateCoverCache(height, sleepCoverCropped)) return true;
       LOG_DBG("EBP", "Cover cache generation failed, falling back to legacy thumb BMP");
     }
