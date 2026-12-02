@@ -402,10 +402,16 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     }
     LOG_DBG("EBP", "Parsing CSS file: %s", cssPath.c_str());
 
-    // Check heap before parsing - CSS parsing allocates heavily
-    const uint32_t freeHeap = ESP.getFreeHeap();
-    if (freeHeap < MIN_HEAP_FOR_CSS_PARSING) {
-      LOG_ERR("EBP", "Insufficient heap for CSS parsing (%u bytes free, need %zu), skipping: %s", freeHeap,
+    // Check headroom in the pool the selected path allocates from: the routed
+    // pool for the PSRAM decompress path, DRAM for the streaming fallback.
+    // getFreeHeap() alone is DRAM-only and wrongly skips PSRAM-backed stylesheets.
+#ifdef BOARD_HAS_PSRAM
+    const uint32_t cssPoolAvailable = poolMaxAllocFor(MAX_CSS_FILE_SIZE);
+#else
+    const uint32_t cssPoolAvailable = ESP.getFreeHeap();
+#endif
+    if (cssPoolAvailable < MIN_HEAP_FOR_CSS_PARSING) {
+      LOG_ERR("EBP", "Insufficient heap for CSS parsing (%u bytes free, need %zu), skipping: %s", cssPoolAvailable,
               MIN_HEAP_FOR_CSS_PARSING, cssPath.c_str());
       if (parseResult == CssParser::ParseResult::Complete) {
         parseResult = CssParser::ParseResult::Partial;
