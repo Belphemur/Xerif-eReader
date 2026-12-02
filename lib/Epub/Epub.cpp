@@ -12,7 +12,6 @@
 #include <Txt.h>
 #include <Utf8.h>
 #include <ZipFile.h>
-#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
@@ -572,16 +571,13 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
 #endif
 #ifdef BOARD_HAS_PSRAM
   // Parse the ZIP central directory once and cache entry info in PSRAM.
-  void* p = heap_caps_malloc(sizeof(ZipFileCache), MALLOC_CAP_SPIRAM);
-  if (p) {
-    new (p) ZipFileCache();  // placement-new
-    zipCache_ = std::unique_ptr<ZipFileCache, ZipFileCacheDeleter>(static_cast<ZipFileCache*>(p), kZipFileCacheDeleter);
-    if (zipCache_) {
-      zipCache_->load(filepath);
-    }
+  // The pool prefers PSRAM; its internal fallback still gives a usable cache.
+  PoolBytes cacheBlock = poolMakeAlignedBytes(alignof(ZipFileCache), sizeof(ZipFileCache));
+  if (cacheBlock) {
+    zipCache_.reset(new (cacheBlock.release()) ZipFileCache());
+    zipCache_->load(filepath);
   } else {
-    LOG_ERR("EBP", "Failed to allocate ZipFileCache in PSRAM (%u bytes); continuing without cache",
-            static_cast<unsigned>(sizeof(ZipFileCache)));
+    LOG_ERR("EBP", "OOM: ZipFileCache (%zu bytes); continuing without cache", sizeof(ZipFileCache));
   }
 #endif
 
@@ -1880,20 +1876,10 @@ void Epub::ZipFileCache::unload() {
 }
 
 #ifdef BOARD_HAS_PSRAM
-// PSRAM deleter for the ZipFileCache object itself: placement-new'd in load()
-// via heap_caps_malloc(MALLOC_CAP_SPIRAM). The matching free MUST be
-// heap_caps_free to release the cap-matched allocation; default_delete's
-// `delete` would call operator delete, which on ESP-IDF routes to
-// heap_caps_free (works in practice) but is not cap-safe in general.
-// CodeRabbit IPVX: make the deleter a function pointer to avoid the
-// unique_ptr<ChapterHtmlSlimParser> static_assert issue (this is a leaf
-// type so the static_assert passes, but the function-pointer form is the
-// project convention).
-void Epub::ZipFileCache::deleteSelfPsram(ZipFileCache* p) {
-  if (p) {
-    p->~ZipFileCache();
-    heap_caps_free(p);
-  }
+void Epub::ZipFileCacheDeleter::operator()(ZipFileCache* p) const {
+  if (!p) return;
+  p->~ZipFileCache();
+  poolFree(p);
 }
 #endif
 #endif

@@ -47,8 +47,7 @@ class Section {
     PoolBytes htmlBuffer{nullptr};
     size_t htmlBufferSize = 0;
     // The table is a deque so it grows in small chunks: a vector doubling past 1024 pages needs
-    // 24 KB contiguous, and a failed allocation aborts. The deque (like the parser's anchor list)
-    // takes one ~0.5 KB node as soon as the build starts.
+    // 24 KB contiguous, and a failed allocation aborts.
     std::deque<PageLutEntry> lut;
     std::string parsePath;
     std::string contentBase;
@@ -71,17 +70,14 @@ class Section {
     std::unique_ptr<ChapterHtmlSlimParser> parser;
   };
   // build_ holds the active section's BuildContext (LUT + parser + working set).
-  // On PSRAM boards this is allocated from PSRAM; on non-PSRAM boards from DRAM.
-  // Allocation/deallocation is pool-agnostic via makeBuild() (Section.cpp),
-  // which selects the heap at compile time based on BOARD_HAS_PSRAM.
-  // The deleter is a stateless struct (empty — EBO applies, zero bytes
-  // overhead vs unique_ptr<BuildContext> with default_delete): it dispatches
-  // to heap_caps_free for PSRAM or operator delete for DRAM. The deleter body
-  // is defined in Section.cpp where ChapterHtmlSlimParser (a member of
-  // BuildContext) is complete. See: references/psram-section-build-context.md
+  // Allocation/deallocation goes through the Memory.h pool pair: PSRAM first,
+  // internal RAM fallback. The stateless deleter is empty (EBO, zero bytes
+  // over unique_ptr<BuildContext>) and is defined in Section.cpp, where
+  // ChapterHtmlSlimParser is complete.
   struct BuildDeleter {
     void operator()(BuildContext* b) const;
   };
+  static_assert(std::is_empty_v<BuildDeleter>);
   using BuildPtr = std::unique_ptr<BuildContext, BuildDeleter>;
   static BuildPtr makeBuild();
   BuildPtr build_;

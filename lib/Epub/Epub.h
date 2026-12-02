@@ -207,34 +207,16 @@ class Epub {
     // it until the next Epub open — this is the render-gate's one-shot relief
     // valve, so it must stay cheap and unconditional.
     void unload();
-#ifdef BOARD_HAS_PSRAM
-    // PSRAM deleter for the cache object itself: calls dtor + heap_caps_free
-    // to match the placement cap used by the heap_caps_malloc in load().
-    // CodeRabbit IPVX: default_delete would call `delete` on PSRAM memory,
-    // which works in practice (ESP-IDF routes operator delete to
-    // heap_caps_free) but is not type-safe.
-    static void deleteSelfPsram(ZipFileCache* p);
-#endif
   };
-#ifdef BOARD_HAS_PSRAM
-  // Function-pointer deleter for the unique_ptr<ZipFileCache> below. Using a
-  // function pointer (not a lambda) keeps the unique_ptr type uniform across
-  // boards and avoids the deleter-template-instantiation ambiguity that
-  // blocked D.1 / D.4 (CodeRabbit IPVX, IPV-).
-  using ZipFileCacheDeleter = void (*)(ZipFileCache*);
-  static constexpr ZipFileCacheDeleter kZipFileCacheDeleter = &ZipFileCache::deleteSelfPsram;
-  std::unique_ptr<ZipFileCache, ZipFileCacheDeleter> zipCache_{static_cast<ZipFileCache*>(nullptr),
-                                                               kZipFileCacheDeleter};
-#else
-  std::unique_ptr<ZipFileCache> zipCache_;
-#endif
-  // PSRAM placement: ZipFileCache is a leaf type (no nested unique_ptr), so
-  // the static_assert issue that blocked D.1 / D.4 does not apply. On X4 Pro
-  // this places the cache object in PSRAM via a custom function-pointer
-  // deleter that calls heap_caps_free (matches the placement cap), and the
-  // entry map inside it is pool-allocated (nodes + key strings in PSRAM —
-  // see ZipFile::FileStatSlimCache), so a populated cache costs no DRAM. On
-  // non-PSRAM boards the deleter collapses to plain free() (heap_caps_free
-  // handles cross-heap too, but the explicit branch keeps cppcheck happy).
+  // Stateless deleter: calls the destructor and returns the pool block. Defined
+  // in Epub.cpp, where ZipFileCache is complete.
+  struct ZipFileCacheDeleter {
+    void operator()(ZipFileCache* p) const;
+  };
+  static_assert(std::is_empty_v<ZipFileCacheDeleter>);
+  // The pool prefers PSRAM and falls back to internal RAM when it is full; the
+  // entry map inside the cache uses the same pool (ZipFile::FileStatSlimCache).
+  // Losing PSRAM residency is preferable to losing the cache entirely.
+  std::unique_ptr<ZipFileCache, ZipFileCacheDeleter> zipCache_;
 #endif
 };

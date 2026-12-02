@@ -9,9 +9,7 @@
 #include <Memory.h>
 #include <Serialization.h>
 #include <esp_system.h>
-#if defined(ESP_PLATFORM) || defined(BOARD_HAS_PSRAM)
-#include <esp_heap_caps.h>
-#endif
+
 #include <algorithm>
 #include <new>
 
@@ -411,26 +409,15 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
 void Section::BuildDeleter::operator()(BuildContext* b) const {
   if (!b) return;
   b->~BuildContext();
-#ifdef BOARD_HAS_PSRAM
-  heap_caps_free(b);
-#else
-  ::operator delete(b);
-#endif
+  poolFree(b);
 }
 
 Section::BuildPtr Section::makeBuild() {
-#ifdef BOARD_HAS_PSRAM
-  // Allocate in PSRAM, keeping DRAM free for the active render path.
-  // BuildContext contains a unique_ptr<ChapterHtmlSlimParser> (complete type
-  // only visible in this .cpp), so we use raw heap_caps_malloc + placement new.
-  // BuildDeleter (the unique_ptr's deleter) is stateless — EBO means it
-  // adds zero bytes overhead vs unique_ptr<BuildContext> with default_delete.
-  void* mem = heap_caps_malloc(sizeof(BuildContext), MALLOC_CAP_SPIRAM);
-  if (!mem) return nullptr;
-  return BuildPtr(new (mem) BuildContext());
-#else
-  return BuildPtr(new (std::nothrow) BuildContext());
-#endif
+  // BuildContext contains a unique_ptr<ChapterHtmlSlimParser> (complete only
+  // here), so placement-new over a pool block is the construction seam.
+  PoolBytes block = poolMakeAlignedBytes(alignof(BuildContext), sizeof(BuildContext));
+  if (!block) return nullptr;
+  return BuildPtr(new (block.release()) BuildContext());
 }
 
 bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {

@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -55,6 +56,8 @@ std::vector<uint8_t> emptyZipBytes() {
 }
 
 }  // namespace
+
+static_assert(std::is_empty_v<Epub::ZipFileCacheDeleter>);
 
 class ZipFileCacheTest : public ::testing::Test {
  protected:
@@ -103,6 +106,15 @@ class ZipFileCacheTest : public ::testing::Test {
 
   fs::path tmpDir_;
 };
+
+TEST_F(ZipFileCacheTest, EpubOwnsAndUnloadsAPoolAllocatedCache) {
+  Epub epub(copyRealEpub(), (tmpDir_ / ".crosspoint").string());
+  ASSERT_TRUE(epub.load(/*buildIfMissing=*/true, /*skipLoadingCss=*/true));
+  // The deleter must call the destructor and return the same pool block; a
+  // mismatched free would abort or corrupt the host heap here.
+  epub.unloadZipFileCache();
+  EXPECT_TRUE(epub.getCachePath().size() > 0);
+}
 
 TEST_F(ZipFileCacheTest, LoadPopulatesAndServesHitsAndMisses) {
   const std::string epubPath = copyRealEpub();
