@@ -89,13 +89,13 @@ auto makeUniqueNoThrowPsram(size_t count) {
 }
 #endif  // ESP_PLATFORM
 
-// Raw pool allocation pair: PSRAM heap on PSRAM builds, DRAM heap otherwise.
-// A block returned by poolMalloc() MUST be released with poolFree() — under
-// BOARD_HAS_PSRAM it comes from heap_caps_malloc and must be released with
-// heap_caps_free, never free().
+// Raw pool allocation pair: PSRAM first on PSRAM builds, DRAM fallback.
+// A block returned by poolMalloc() MUST be released with poolFree(). Both
+// ESP-IDF allocations come from the caps heap and heap_caps_free() accepts either.
 inline void* poolMalloc(size_t size) {
 #if defined(BOARD_HAS_PSRAM) && defined(ESP_PLATFORM)
-  return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+  if (void* p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM)) return p;
+  return heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 #else
   return malloc(size);
 #endif
@@ -115,12 +115,10 @@ inline void poolFree(void* p) {
 // caches in ZipFile/Epub).
 //
 // Nothrow contract: allocate() returns nullptr on failure instead of throwing
-// std::bad_alloc. This departs from the std::allocator requirements, so a
-// container node/string allocation that fails does not raise bad_alloc — the
-// node is constructed at a null pointer and the build crashes. That is the
-// same end state as today's default allocator under -fno-exceptions (OOM
-// aborts), so the container-level failure risk is unchanged; host tests never
-// allocate enough to fail.
+// std::bad_alloc. A container must therefore be given a checked reserve before
+// insertion (see ReservedPoolAllocator); handing it a null allocation would
+// construct elements at address zero. tryAllocate() is the fallible seam for
+// that reserve.
 template <typename T>
 struct PoolAllocator {
   using value_type = T;
@@ -144,7 +142,8 @@ struct PoolAllocator {
   // Static members are permitted by the allocator requirements (containers
   // reach them through allocator_traits, which handles both forms); stateless
   // over the shared pool, so nothing needs the instance.
-  static T* allocate(std::size_t n) noexcept { return static_cast<T*>(poolMalloc(n * sizeof(T))); }
+  static T* tryAllocate(std::size_t n) noexcept { return static_cast<T*>(poolMalloc(n * sizeof(T))); }
+  static T* allocate(std::size_t n) noexcept { return tryAllocate(n); }
   static void deallocate(T* p, std::size_t /*n*/) noexcept { poolFree(p); }
 
   // Stateless over one shared pool: all instances compare equal.
@@ -155,6 +154,55 @@ struct PoolAllocator {
   template <typename U>
   bool operator!=(const PoolAllocator<U>&) const noexcept {
     return false;
+  }
+};
+
+// PoolAllocator with one caller-checked block reserved for the first
+// allocate() call. Use tryAllocate() to test that block before constructing a
+// container, so OOM can be reported instead of reaching a null destination.
+// The reserved capacity must cover every later insert; the fallback exists only
+// for an unforeseen growth and keeps the same nothrow pool route.
+template <typename T>
+struct ReservedPoolAllocator {
+  using value_type = T;
+  using size_type = std::size_t;
+  using difference_type = std::ptrdiff_t;
+  using propagate_on_container_move_assignment = std::true_type;
+  using is_always_equal = std::false_type;
+
+  T* reserved = nullptr;
+  size_type reservedCount = 0;
+
+  ReservedPoolAllocator() noexcept = default;
+  ReservedPoolAllocator(T* block, size_type count) noexcept : reserved(block), reservedCount(count) {}
+
+  template <typename U>
+  // cppcheck-suppress noExplicitConstructor
+  ReservedPoolAllocator(const ReservedPoolAllocator<U>& other) noexcept
+      : reserved(other.reserved), reservedCount(other.reservedCount) {}
+
+  template <typename U>
+  struct rebind {
+    using other = ReservedPoolAllocator<U>;
+  };
+
+  T* allocate(size_type n) {
+    if (reserved && n <= reservedCount) {
+      T* block = reserved;
+      reserved = nullptr;
+      return block;
+    }
+    return PoolAllocator<T>::allocate(n);
+  }
+  static void deallocate(T* p, size_type /*n*/) noexcept { poolFree(p); }
+
+  template <typename U>
+  bool operator==(const ReservedPoolAllocator<U>& other) const noexcept {
+    return reserved == other.reserved && reservedCount == other.reservedCount;
+  }
+  template <typename U>
+  bool operator!=(const ReservedPoolAllocator<U>& other) const noexcept {
+    return !(*this == other);
   }
 };
 
@@ -187,7 +235,10 @@ inline PoolBytes poolMakeBytes(size_t size) { return PoolBytes{static_cast<uint8
 inline PoolBytes poolMakeAlignedBytes(size_t align, size_t size) {
 #if defined(ESP_PLATFORM)
 #if defined(BOARD_HAS_PSRAM)
-  return PoolBytes{static_cast<uint8_t*>(heap_caps_aligned_alloc(align, size, MALLOC_CAP_SPIRAM))};
+  if (void* p = heap_caps_aligned_alloc(align, size, MALLOC_CAP_SPIRAM)) {
+    return PoolBytes{static_cast<uint8_t*>(p)};
+  }
+  return PoolBytes{static_cast<uint8_t*>(heap_caps_aligned_alloc(align, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))};
 #else
   return PoolBytes{static_cast<uint8_t*>(heap_caps_aligned_alloc(align, size, MALLOC_CAP_DEFAULT))};
 #endif

@@ -22,6 +22,13 @@
 
 namespace fs = std::filesystem;
 
+// This target defines BOARD_HAS_PSRAM, so the CSS parse gate reads the routed
+// pool through Memory.h's host fallback. Keep it unbounded unless a test
+// explicitly simulates a low-pool device.
+uint32_t gCssPoolMaxAllocForTest = UINT32_MAX;
+
+uint32_t poolMaxAllocForHostFallback() { return gCssPoolMaxAllocForTest; }
+
 namespace {
 
 // Minimal 22-byte end-of-central-directory record for an empty archive:
@@ -60,6 +67,7 @@ class ZipFileCacheTest : public ::testing::Test {
   }
 
   void TearDown() override {
+    gCssPoolMaxAllocForTest = UINT32_MAX;
     std::error_code ec;
     fs::remove_all(tmpDir_, ec);
   }
@@ -76,6 +84,13 @@ class ZipFileCacheTest : public ::testing::Test {
     const fs::path p = tmpDir_ / "book.epub";
     fs::copy_file(TEST_EPUB_SOURCE, p, fs::copy_options::overwrite_existing);
     return p.string();
+  }
+
+  static bool hasCssRulesCache(const fs::path& cacheRoot) {
+    for (const auto& entry : fs::recursive_directory_iterator(cacheRoot)) {
+      if (entry.path().filename() == "css_rules.cache") return true;
+    }
+    return false;
   }
 
   // First path in the loaded cache (any entry) as an owned string.
@@ -174,4 +189,26 @@ TEST_F(ZipFileCacheTest, FailedLoadLeavesCacheUnloaded) {
   cache.load((tmpDir_ / "missing.epub").string());
   EXPECT_FALSE(cache.isLoaded());
   EXPECT_TRUE(cache.cacheRef().empty());
+}
+
+TEST_F(ZipFileCacheTest, CssGateUsesRoutedPoolHeadroom) {
+  gCssPoolMaxAllocForTest = UINT32_MAX;
+  const std::string epubPath = copyRealEpub();
+  const fs::path cacheRoot = tmpDir_ / "css-pool-available";
+  fs::create_directories(cacheRoot);
+
+  Epub book(epubPath, cacheRoot.string());
+  ASSERT_TRUE(book.load(/*buildIfMissing=*/true, /*skipLoadingCss=*/false));
+  EXPECT_TRUE(hasCssRulesCache(cacheRoot));
+}
+
+TEST_F(ZipFileCacheTest, CssGateSkipsWhenRoutedPoolLacksHeadroom) {
+  gCssPoolMaxAllocForTest = (64u * 1024u) - 1u;
+  const std::string epubPath = copyRealEpub();
+  const fs::path cacheRoot = tmpDir_ / "css-pool-low";
+  fs::create_directories(cacheRoot);
+
+  Epub book(epubPath, cacheRoot.string());
+  ASSERT_TRUE(book.load(/*buildIfMissing=*/true, /*skipLoadingCss=*/false));
+  EXPECT_FALSE(hasCssRulesCache(cacheRoot));
 }

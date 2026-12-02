@@ -6,6 +6,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "CssParser.h"
@@ -21,6 +22,9 @@ constexpr size_t kCacheHeaderBytes = sizeof(uint8_t) * 2 + sizeof(uint16_t);
 constexpr size_t kStyleEnumPrefixBytes = 5;
 constexpr size_t kStyleLengthFieldCount = 12;
 constexpr size_t kStyleLengthBytes = sizeof(decltype(CssLength::value)) + sizeof(uint8_t);
+
+static_assert(std::is_same_v<CssParser::FontFaceVector::allocator_type, ReservedPoolAllocator<CssFontFace>>,
+              "@font-face storage must use the checked routed-pool allocator");
 
 class CssParserTest : public ::testing::Test {
  protected:
@@ -610,6 +614,21 @@ TEST_F(CssParserTest, LoadFromMemoryMatchesStream) {
   EXPECT_EQ(memBody.textAlign, streamBody.textAlign);
 }
 
+TEST_F(CssParserTest, LoadFromMemoryResolvesFontFacesAgainstBaseDir) {
+  const std::string css = "@font-face { font-family: Embedded; src: url(Fonts/embedded.otf); }\n";
+  const std::string baseDir = "OEBPS/Styles/";
+
+  CssParser memParser(cachePath() + "_mem");
+  ASSERT_EQ(memParser.loadFromMemory(css.data(), css.size(), baseDir), CssParser::ParseResult::Complete);
+  CssParser streamParser(cachePath() + "_stream");
+  ASSERT_EQ(loadCss(streamParser, css, baseDir), CssParser::ParseResult::Complete);
+
+  ASSERT_EQ(memParser.fontFaces().size(), 1u);
+  ASSERT_EQ(streamParser.fontFaces().size(), 1u);
+  EXPECT_EQ(memParser.fontFaces()[0].href, baseDir + "Fonts/embedded.otf");
+  EXPECT_EQ(memParser.fontFaces()[0].href, streamParser.fontFaces()[0].href);
+}
+
 TEST_F(CssParserTest, PreservedWhitespaceSurvivesCacheAndNormalOverridesIt) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer, ".mono { white-space: pre-wrap; } .normal { white-space: normal; }"),
@@ -722,11 +741,24 @@ TEST_F(CssParserTest, CollectsFontFacesAndFontFamilies) {
   CssParser reader(cachePath());
   ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
   EXPECT_EQ(reader.resolveStyle("p", "end").fontFamily, faces[0].family);
-  std::vector<CssFontFace> loaded;
+  CssParser::FontFaceVector loaded;
   ASSERT_TRUE(CssParser::loadFontFaces(cachePath(), loaded));
   ASSERT_EQ(loaded.size(), 2u);
   EXPECT_EQ(loaded[1].href, faces[1].href);
   EXPECT_TRUE(loaded[1].bold && loaded[1].italic);
+}
+
+TEST_F(CssParserTest, FontFaceStorageUsesOneCheckedPoolBlock) {
+  constexpr size_t kCapacity = 32;
+  CssFontFace* block = PoolAllocator<CssFontFace>::tryAllocate(kCapacity);
+  ASSERT_NE(block, nullptr);
+
+  CssParser::FontFaceVector faces{ReservedPoolAllocator<CssFontFace>{block, kCapacity}};
+  faces.reserve(kCapacity);
+  EXPECT_EQ(faces.capacity(), kCapacity);
+  EXPECT_EQ(faces.get_allocator().reserved, nullptr);  // the checked block was consumed, not reallocated
+  faces.push_back(CssFontFace{});
+  EXPECT_EQ(faces.size(), 1u);
 }
 
 TEST_F(CssParserTest, RejectsFontFacePathsExceedingCacheLimit) {
@@ -748,7 +780,7 @@ TEST_F(CssParserTest, RejectsFontFacePathsExceedingCacheLimit) {
     EXPECT_EQ(faces.back().href, baseDir + "short.otf");
 
     ASSERT_TRUE(writer.saveFontFaces());
-    std::vector<CssFontFace> loaded;
+    CssParser::FontFaceVector loaded;
     ASSERT_TRUE(CssParser::loadFontFaces(cachePath(), loaded));
     ASSERT_EQ(loaded.size(), faces.size());
     for (size_t i = 0; i < faces.size(); ++i) {

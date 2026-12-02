@@ -1,6 +1,7 @@
 #pragma once
 
 #include <HalStorage.h>
+#include <Memory.h>
 
 #include <memory>
 #include <string>
@@ -69,6 +70,8 @@ class CssParser {
     Invalid,
   };
 
+  using FontFaceVector = std::vector<CssFontFace, ReservedPoolAllocator<CssFontFace>>;
+
   // Bump when CSS cache format or rules change; section caches are invalidated when this changes
   static constexpr uint8_t CSS_CACHE_VERSION = 20;
 
@@ -90,7 +93,7 @@ class CssParser {
   ParseResult loadFromStream(HalFile& source, std::string_view baseDir = {});
 
   /** @font-face rules collected by loadFromStream, in source order. */
-  [[nodiscard]] const std::vector<CssFontFace>& fontFaces() const { return fontFaces_; }
+  [[nodiscard]] const FontFaceVector& fontFaces() const { return fontFaces_; }
 
   /** Case-insensitive font-family identity; never 0. */
   [[nodiscard]] static uint32_t hashFontFamily(std::string_view name);
@@ -99,16 +102,18 @@ class CssParser {
   bool saveFontFaces() const;
 
   /** Read the faces saveFontFaces() wrote for the book cached at cachePath. */
-  static bool loadFontFaces(const std::string& cachePath, std::vector<CssFontFace>& out);
+  static bool loadFontFaces(const std::string& cachePath, FontFaceVector& out);
 
   /**
    * Load and parse CSS from an in-memory buffer.
    * Can be called multiple times to accumulate rules from multiple stylesheets.
    * @param data CSS text (not copied; must stay valid for the duration of the call)
    * @param len Length of the CSS text in bytes
+   * @param baseDir The stylesheet's directory inside the EPUB (with trailing '/'), prefixed
+   *        to @font-face src urls
    * @return Complete unless bounded storage stopped rule growth or the source was invalid
    */
-  ParseResult loadFromMemory(const char* data, size_t len);
+  ParseResult loadFromMemory(const char* data, size_t len, std::string_view baseDir = {});
 
   /**
    * Look up the style for an HTML element, merging every matching rule in specificity order.
@@ -278,9 +283,9 @@ class CssParser {
 
   // Bounded flat storage keeps every growth operation fallible and avoids the
   // throwing node allocations used by std::unordered_map.
-  std::unique_ptr<SelectorEntry[]> entries_;
-  std::unique_ptr<char[]> selectorPool_;
-  std::unique_ptr<CssStyle[]> stylePool_;
+  std::unique_ptr<SelectorEntry[], PoolDeleter> entries_;
+  std::unique_ptr<char[], PoolDeleter> selectorPool_;
+  std::unique_ptr<CssStyle[], PoolDeleter> stylePool_;
   uint16_t entryCount_ = 0;
   uint16_t entryCapacity_ = 0;
   uint32_t selectorPoolSize_ = 0;
@@ -295,7 +300,7 @@ class CssParser {
   bool hasFirstLetterRules_ = false;
 
   std::string cachePath;
-  std::vector<CssFontFace> fontFaces_;
+  FontFaceVector fontFaces_;
 
   // Internal parsing helpers
   void parseFontFace(std::string_view declBlock, std::string_view baseDir);

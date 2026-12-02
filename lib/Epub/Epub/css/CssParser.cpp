@@ -14,6 +14,13 @@
 
 namespace {
 
+// Raw pool storage; each caller fills every element it later reads.
+template <typename T>
+std::unique_ptr<T[], PoolDeleter> makePoolArray(const size_t count) {
+  auto bytes = poolMakeAlignedBytes(alignof(T), count * sizeof(T));
+  return std::unique_ptr<T[], PoolDeleter>{reinterpret_cast<T*>(bytes.release())};
+}
+
 // Buffer size for reading CSS files
 constexpr size_t READ_BUFFER_SIZE = 512;
 
@@ -25,6 +32,23 @@ constexpr size_t MAX_FONT_FACES = 32;
 constexpr size_t MAX_FONT_FACE_HREF = 255;
 constexpr size_t SELECTOR_POOL_CAP = 32 * 1024;
 constexpr size_t MAX_UNIQUE_STYLES = 256;
+
+// Reserve the whole bounded face list from one checked pool block. The vector
+// then never grows, so a PSRAM exhaustion cannot reach an unchecked allocator.
+bool reserveFontFaceStorage(CssParser::FontFaceVector& faces) {
+  if (faces.capacity() >= MAX_FONT_FACES) return true;
+
+  CssFontFace* block = PoolAllocator<CssFontFace>::tryAllocate(MAX_FONT_FACES);
+  if (!block) {
+    LOG_ERR("CSS", "OOM: font faces (%zu bytes)", MAX_FONT_FACES * sizeof(CssFontFace));
+    return false;
+  }
+
+  CssParser::FontFaceVector checked{ReservedPoolAllocator<CssFontFace>{block, MAX_FONT_FACES}};
+  checked.reserve(MAX_FONT_FACES);
+  faces = std::move(checked);
+  return true;
+}
 
 // Maximum length for a single selector string
 // Prevents parsing of extremely long or malformed selectors
@@ -656,7 +680,7 @@ CssParser::PoolResult CssParser::ensureEntryCapacity(const size_t needed) {
   size_t capacity = entryCapacity_ ? entryCapacity_ * 2u : 32u;
   while (capacity < needed) capacity *= 2u;
   capacity = std::min(capacity, MAX_RULES);
-  auto grown = makeUniqueNoThrow<SelectorEntry[]>(capacity);
+  auto grown = makePoolArray<SelectorEntry>(capacity);
   if (!grown) {
     LOG_ERR("CSS", "OOM: selector index (%zu entries)", capacity);
     return PoolResult::OutOfMemory;
@@ -674,7 +698,7 @@ CssParser::PoolResult CssParser::ensureSelectorPoolCapacity(const size_t needed)
   size_t capacity = selectorPoolCapacity_ ? selectorPoolCapacity_ * 2u : 512u;
   while (capacity < needed) capacity *= 2u;
   capacity = std::min(capacity, SELECTOR_POOL_CAP);
-  auto grown = makeUniqueNoThrow<char[]>(capacity);
+  auto grown = makePoolArray<char>(capacity);
   if (!grown) {
     LOG_ERR("CSS", "OOM: selector pool (%zu bytes)", capacity);
     return PoolResult::OutOfMemory;
@@ -692,7 +716,7 @@ CssParser::PoolResult CssParser::ensureStyleCapacity(const size_t needed) {
   size_t capacity = styleCapacity_ ? styleCapacity_ * 2u : 16u;
   while (capacity < needed) capacity *= 2u;
   capacity = std::min(capacity, MAX_UNIQUE_STYLES);
-  auto grownStyles = makeUniqueNoThrow<CssStyle[]>(capacity);
+  auto grownStyles = makePoolArray<CssStyle>(capacity);
   if (!grownStyles) {
     LOG_ERR("CSS", "OOM: style pool (%zu styles)", capacity);
     return PoolResult::OutOfMemory;
@@ -1424,13 +1448,14 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source, const std::str
   return finishCssParse(st);
 }
 
-CssParser::ParseResult CssParser::loadFromMemory(const char* data, const size_t len) {
+CssParser::ParseResult CssParser::loadFromMemory(const char* data, const size_t len, const std::string_view baseDir) {
   if (!data) {
     LOG_ERR("CSS", "Cannot parse from null buffer");
     return ParseResult::Error;
   }
 
   CssParseState st;
+  st.baseDir = baseDir;
   processCssChars(data, len, st);
   return finishCssParse(st);
 }
@@ -1478,7 +1503,7 @@ void CssParser::parseFontFace(const std::string_view declBlock, const std::strin
         LOG_ERR("CSS", "Ignoring @font-face past %zu faces", MAX_FONT_FACES);
         return;
       }
-      if (fontFaces_.empty()) fontFaces_.reserve(8);
+      if (!reserveFontFaceStorage(fontFaces_)) return;
       face.href.reserve(baseDir.size() + url.size());
       face.href.assign(baseDir.data(), baseDir.size());
       face.href.append(url.data(), url.size());
@@ -1725,7 +1750,8 @@ bool CssParser::saveToCache(const bool complete) const {
   }
 
   // Preserve source order on reload; the bounded index can exceed the task's stack budget.
-  auto sourceOrder = entryCount_ > 0 ? makeUniqueNoThrow<uint16_t[]>(entryCount_) : nullptr;
+  std::unique_ptr<uint16_t[], PoolDeleter> sourceOrder;
+  if (entryCount_ > 0) sourceOrder = makePoolArray<uint16_t>(entryCount_);
   if (entryCount_ > 0 && !sourceOrder) {
     LOG_ERR("CSS", "OOM sorting CSS cache rules");
     return false;
@@ -1843,7 +1869,7 @@ bool CssParser::saveFontFaces() const {
   return true;
 }
 
-bool CssParser::loadFontFaces(const std::string& cachePath, std::vector<CssFontFace>& out) {
+bool CssParser::loadFontFaces(const std::string& cachePath, FontFaceVector& out) {
   out.clear();
   HalFile file;
   if (!Storage.exists((cachePath + fontFacesCache).c_str()) ||
@@ -1855,7 +1881,7 @@ bool CssParser::loadFontFaces(const std::string& cachePath, std::vector<CssFontF
       header[1] > MAX_FONT_FACES) {
     return false;
   }
-  out.reserve(header[1]);
+  if (!reserveFontFaceStorage(out)) return false;
   for (uint8_t i = 0; i < header[1]; ++i) {
     CssFontFace face;
     uint8_t flags = 0;
@@ -1931,7 +1957,8 @@ CssParser::CacheLoadResult CssParser::loadFromCache() {
     return CacheLoadResult::Invalid;
   }
 
-  auto selectorBuffer = ruleCount > 0 ? makeUniqueNoThrow<char[]>(MAX_STORED_KEY_LENGTH) : nullptr;
+  std::unique_ptr<char[], PoolDeleter> selectorBuffer;
+  if (ruleCount > 0) selectorBuffer = makePoolArray<char>(MAX_STORED_KEY_LENGTH);
   if (ruleCount > 0 && !selectorBuffer) {
     clear();
     return CacheLoadResult::LowMemory;

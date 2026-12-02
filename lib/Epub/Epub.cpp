@@ -349,13 +349,15 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     uint64_t contentKey = 0;
     size_t cssIndex = 0;
   };
-  std::unique_ptr<CssDedupEntry[]> dedupEntries;
+  std::unique_ptr<CssDedupEntry[], PoolDeleter> dedupEntries;
   if (cssFiles.size() > 1) {
-    dedupEntries = makeUniqueNoThrow<CssDedupEntry[]>(cssFiles.size());
+    auto bytes = poolMakeAlignedBytes(alignof(CssDedupEntry), cssFiles.size() * sizeof(CssDedupEntry));
+    dedupEntries.reset(reinterpret_cast<CssDedupEntry*>(bytes.release()));
   }
   if (dedupEntries) {
     for (size_t i = 0; i < cssFiles.size(); i++) {
       dedupEntries[i].pathHash = ZipFile::fnvHash64(cssFiles[i].data(), cssFiles[i].size());
+      dedupEntries[i].contentKey = 0;
       dedupEntries[i].cssIndex = i;
     }
     std::sort(dedupEntries.get(), dedupEntries.get() + cssFiles.size(),
@@ -402,10 +404,16 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     }
     LOG_DBG("EBP", "Parsing CSS file: %s", cssPath.c_str());
 
-    // Check heap before parsing - CSS parsing allocates heavily
-    const uint32_t freeHeap = ESP.getFreeHeap();
-    if (freeHeap < MIN_HEAP_FOR_CSS_PARSING) {
-      LOG_ERR("EBP", "Insufficient heap for CSS parsing (%u bytes free, need %zu), skipping: %s", freeHeap,
+    // Check headroom in the pool the selected path allocates from: the routed
+    // pool for the PSRAM decompress path, DRAM for the streaming fallback.
+    // getFreeHeap() alone is DRAM-only and wrongly skips PSRAM-backed stylesheets.
+#ifdef BOARD_HAS_PSRAM
+    const uint32_t cssPoolAvailable = poolMaxAllocFor(MAX_CSS_FILE_SIZE);
+#else
+    const uint32_t cssPoolAvailable = ESP.getFreeHeap();
+#endif
+    if (cssPoolAvailable < MIN_HEAP_FOR_CSS_PARSING) {
+      LOG_ERR("EBP", "Insufficient heap for CSS parsing (%u bytes free, need %zu), skipping: %s", cssPoolAvailable,
               MIN_HEAP_FOR_CSS_PARSING, cssPath.c_str());
       if (parseResult == CssParser::ParseResult::Complete) {
         parseResult = CssParser::ParseResult::Partial;
@@ -438,7 +446,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
       size_t cssMemSize = 0;
       PoolBytes cssBuf{readItemContentsToBytes(cssPath, &cssMemSize)};
       if (cssBuf) {
-        cssResult = cssParser->loadFromMemory(reinterpret_cast<const char*>(cssBuf.get()), cssMemSize);
+        cssResult = cssParser->loadFromMemory(reinterpret_cast<const char*>(cssBuf.get()), cssMemSize, cssDir);
         cssFromMemory = true;
       } else {
         LOG_DBG("EBP", "PSRAM buffer unavailable for CSS; streaming to temp file: %s", cssPath.c_str());
