@@ -5297,19 +5297,6 @@ void EpubReaderActivity::stopImagePredecode() {
   fibpNextSightGen_ = 0;
 }
 
-#if defined(BOARD_HAS_PSRAM)
-void EpubReaderActivity::stopCoverRegenWorker() {
-  if (coverRegenWorker_ == nullptr) return;
-  if (coverRegenWorker_->cancel()) {
-    coverRegenWorker_.reset();
-  } else {
-    // The task still touches this object: release without destroying.
-    LOG_ERR("ERS", "Cover regen worker did not stop — releasing without destroy");
-    (void)coverRegenWorker_.release();
-  }
-}
-#endif
-
 void EpubReaderActivity::inventorySightingCaches(const uint16_t spineCount, const char* cacheDir) {
 #if defined(CROSSPOINT_TTF_READER) && defined(BOARD_HAS_PSRAM)
   ttfSightCacheHashes_.reset();
@@ -6040,6 +6027,19 @@ bool EpubReaderActivity::ttfPageTurn(const bool isForwardTurn) {
 }
 
 #endif  // CROSSPOINT_TTF_READER
+
+#if defined(BOARD_HAS_PSRAM)
+void EpubReaderActivity::stopCoverRegenWorker() {
+  if (coverRegenWorker_ == nullptr) return;
+  if (coverRegenWorker_->cancel()) {
+    coverRegenWorker_.reset();
+  } else {
+    // The task still touches this object: release without destroying.
+    LOG_ERR("ERS", "Cover regen worker did not stop — releasing without destroy");
+    (void)coverRegenWorker_.release();
+  }
+}
+#endif
 
 bool EpubReaderActivity::saveFinishedProgress() {
   // Terminal record: spine == spineCount means the book is read past its

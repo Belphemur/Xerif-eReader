@@ -53,6 +53,8 @@ class EpubReaderActivity final : public ReaderActivity {
   size_t grayPlaneCapacity = 0;
   // One deferred cover-cache regeneration per book open; stopped on exit.
   std::unique_ptr<CoverCacheRegenWorker> coverRegenWorker_;
+  // A wedged join releases ownership without destroying the task-owned object.
+  void stopCoverRegenWorker();
 #endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
@@ -451,11 +453,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void stopFibpWorker();
   // Image-predecode wiring (lifetime mirrors stopFibpWorker's sites).
   void stopImagePredecode();
-#ifdef BOARD_HAS_PSRAM
-  // Deferred home-cover regeneration: stop before teardown; a wedged join
-  // releases ownership without destroying the task-owned object.
-  void stopCoverRegenWorker();
-#endif
   // Sight image records from a spine's .fibp page cache into the worker
   // (§5.2): pages [firstPage, endPageExclusive) in reading order.
   // Returns the pages actually sighted (reads that completed); a caller
