@@ -177,6 +177,7 @@ struct ReservedPoolAllocator {
   ReservedPoolAllocator(T* block, size_type count) noexcept : reserved(block), reservedCount(count) {}
 
   template <typename U>
+  // cppcheck-suppress noExplicitConstructor
   ReservedPoolAllocator(const ReservedPoolAllocator<U>& other) noexcept
       : reserved(other.reserved), reservedCount(other.reservedCount) {}
 
@@ -193,7 +194,7 @@ struct ReservedPoolAllocator {
     }
     return PoolAllocator<T>::allocate(n);
   }
-  void deallocate(T* p, size_type /*n*/) noexcept { poolFree(p); }
+  static void deallocate(T* p, size_type /*n*/) noexcept { poolFree(p); }
 
   template <typename U>
   bool operator==(const ReservedPoolAllocator<U>& other) const noexcept {
