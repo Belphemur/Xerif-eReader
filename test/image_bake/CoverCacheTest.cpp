@@ -213,16 +213,40 @@ TEST_F(CoverCacheTest, AssemblyFailureLeavesNoFileAndKeepsPrevious) {
   // A publish failure exercises the HAL's documented remove-then-rename
   // tradeoff: the live name is left ABSENT (never a partial assembly) — the
   // consumer treats the missing file as "regenerate on next open". The
-  // staged .t is dropped so nothing lingers under a final-looking name.
+  // staging file is dropped so nothing lingers under a final-looking name.
   const std::vector<uint8_t> previous{'C', 'P', 'x', 1, 2, 3};
   Storage.files[path] = std::string(reinterpret_cast<const char*>(previous.data()), previous.size());
   Storage.failOnRenameCall = 1;
   Storage.renameCallCount = 0;
   EXPECT_FALSE(assemble(path));
   EXPECT_FALSE(Storage.exists(path));
-  char tmpPath[80];
-  snprintf(tmpPath, sizeof(tmpPath), "%s.t", path);
-  EXPECT_FALSE(Storage.exists(tmpPath));
+  EXPECT_FALSE(Storage.exists("/t/.ccthumb.tmp.asm"));
+}
+
+TEST_F(CoverCacheTest, IndependentCallersStageUnderTheirOwnTempNames) {
+  char path[64];
+  ASSERT_TRUE(coverPath(path, sizeof(path)));
+
+  // Two generations for the SAME final file carry distinct section temps
+  // (a released regen worker can overlap a home generation). Each assembly
+  // stages under its own temp name; the last complete publish wins.
+  const std::vector<uint8_t> otherThumb{'B', 'M', 0x11, 0x12};
+  const std::vector<uint8_t> otherCover{'B', 'M', 0x21, 0x22, 0x23};
+  writeStubFile("/t/.cc1.thumb.tmp", thumbBytes);
+  writeStubFile("/t/.cc1.cover.tmp", coverBytes);
+  writeStubFile("/t/.cc2.thumb.tmp", otherThumb);
+  writeStubFile("/t/.cc2.cover.tmp", otherCover);
+
+  ASSERT_TRUE(imagebake::assembleCoverCache(path, "/t/.cc1.thumb.tmp", 240, kThumbHeight, "/t/.cc1.cover.tmp", 480, 800,
+                                            kThumbHeight, kCropped));
+  ASSERT_TRUE(imagebake::assembleCoverCache(path, "/t/.cc2.thumb.tmp", 120, kThumbHeight, "/t/.cc2.cover.tmp", 240, 400,
+                                            kThumbHeight, kCropped));
+
+  HalFile f;
+  ASSERT_TRUE(imagebake::openCoverBitmap("T", path, kThumbHeight, imagebake::CoverSection::Thumb, f));
+  EXPECT_EQ(readAll(f), std::string(reinterpret_cast<const char*>(otherThumb.data()), otherThumb.size()));
+  EXPECT_FALSE(Storage.exists("/t/.cc1.thumb.tmp.asm"));
+  EXPECT_FALSE(Storage.exists("/t/.cc2.thumb.tmp.asm"));
 }
 
 }  // namespace

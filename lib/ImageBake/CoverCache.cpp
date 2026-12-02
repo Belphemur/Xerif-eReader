@@ -213,8 +213,11 @@ bool assembleCoverCache(const char* finalPath, const char* thumbTmpPath, const u
     return false;
   }
 
+  // Stage next to the caller's unique section temps, not at a shared
+  // <final>.t: overlapping generations of one book must never write the
+  // same staging file. The final publish still replaces the file atomically.
   char tmpPath[280];
-  if (snprintf(tmpPath, sizeof(tmpPath), "%s.t", finalPath) >= static_cast<int>(sizeof(tmpPath))) return false;
+  if (snprintf(tmpPath, sizeof(tmpPath), "%s.asm", thumbTmpPath) >= static_cast<int>(sizeof(tmpPath))) return false;
 
   const CoverSectionEntry thumbEntry{kCoverPrefixBytes, thumbLen, thumbW, thumbH};
   const CoverSectionEntry coverEntry{static_cast<uint32_t>(kCoverPrefixBytes + thumbLen), coverLen, coverW, coverH};

@@ -16,6 +16,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <string_view>
@@ -943,6 +944,10 @@ bool Epub::generateBmpFromPsram(const std::string& coverImageHref, const std::st
 }
 #endif
 namespace {
+// Distinct section temps per call: a released regeneration worker can still
+// be decoding while home starts another generation for the same book.
+std::atomic<uint32_t> coverTempSequence{0};
+
 StaticSemaphore_t gifGenerationMutexStorage;
 const SemaphoreHandle_t gifGenerationMutex = xSemaphoreCreateMutexStatic(&gifGenerationMutexStorage);
 
@@ -1193,8 +1198,10 @@ bool Epub::generateCoverCache(const int thumbHeight, const bool cropped) const {
   // interleaves row flushes between the two scalers, so the sections cannot
   // stream into one file directly), then the assembly publishes the
   // identity-headered combined file over them.
-  const std::string thumbTemp = getCachePath() + "/.ccthumb.tmp";
-  const std::string coverTemp = getCachePath() + "/.cccover.tmp";
+  const uint32_t tempId = coverTempSequence.fetch_add(1, std::memory_order_relaxed) + 1;
+  const std::string tempTag = ".cc" + std::to_string(tempId) + ".";
+  const std::string thumbTemp = getCachePath() + "/" + tempTag + "thumb.tmp";
+  const std::string coverTemp = getCachePath() + "/" + tempTag + "cover.tmp";
   const int thumbTargetWidth = static_cast<int>(thumbHeight * 0.6f);
 
   uint16_t coverW = 0, coverH = 0, thumbW = 0, thumbH = 0;
