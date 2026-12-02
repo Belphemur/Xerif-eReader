@@ -32,6 +32,8 @@ class KeyboardEntryActivity : public Activity {
   void loop() override;
   void render(RenderLock&&) override;
   bool preventAutoSleep() override { return true; }
+  bool allowsFrontlightSwipe() const override { return false; }
+  bool allowsFrontlightPanelGesture() const override { return false; }
 
  private:
   std::string title;
