@@ -81,14 +81,13 @@ void CoverCacheRegenWorker::run() {
       const std::string cachePath = epub->getCoverCachePath(thumbHeight_, cropped_);
       if (!imagebake::coverBitmapIsValid(cachePath.c_str(), thumbHeight_, imagebake::CoverSection::Thumb)) {
         imagebake::discardInvalidCoverCache(cachePath.c_str(), thumbHeight_, imagebake::CoverSection::Thumb);
-        if (epub->load(/*buildIfMissing=*/false, /*skipLoadingCss=*/true) &&
-            !cancel_.load(std::memory_order_acquire)) {
+        if (epub->load(/*buildIfMissing=*/false, /*skipLoadingCss=*/true) && !cancel_.load(std::memory_order_acquire)) {
           bool ok = epub->generateCoverCache(thumbHeight_, cropped_);
           if (!ok && !cancel_.load(std::memory_order_acquire)) {
             ok = epub->generateThumbBmpFromSource(thumbHeight_, cropped_);
           }
           if (ok && !cancel_.load(std::memory_order_acquire)) {
-            publishTemplate(epubPath_.c_str(), epub->lastThumbTemplate(), epub->getTitle(), epub->getAuthor());
+            publishTemplate(epubPath_, epub->lastThumbTemplate(), epub->getTitle(), epub->getAuthor());
           }
         }
       }

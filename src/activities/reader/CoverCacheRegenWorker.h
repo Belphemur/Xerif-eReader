@@ -65,9 +65,20 @@ class CoverCacheRegenWorker {
     int thumbHeight = 0;
     bool cropped = false;
   };
-  bool begin(const BeginContext&) { return false; }
-  bool cancel() { return true; }
-  bool active() const { return false; }
+  // No task exists on PSRAM-less targets; the flag stays false and keeps
+  // these queries instance-bound (same liveness contract as the real worker).
+  bool begin(const BeginContext&) {
+    running_ = false;
+    return false;
+  }
+  bool cancel() {
+    running_ = false;
+    return true;
+  }
+  bool active() const { return running_; }
+
+ private:
+  bool running_ = false;
 };
 
 #endif  // BOARD_HAS_PSRAM
