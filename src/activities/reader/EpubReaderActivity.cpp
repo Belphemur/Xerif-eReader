@@ -2438,6 +2438,17 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     }
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
       {
+#if defined(BOARD_HAS_PSRAM)
+        // A released worker can still be writing into this book's cache dir.
+        // Removing it now would fail on open temps or be repopulated after
+        // the clear; defer the action until the worker is joined.
+        if (!stopCoverRegenWorker()) {
+          LOG_ERR("ERS", "Cover regeneration still running — cache clear deferred");
+          GUI.drawPopup(renderer, tr(STR_CLEAR_CACHE_FAILED));
+          requestUpdate();
+          return;
+        }
+#endif
         RenderLock lock;
         if (epub) {
           uint16_t backupSpine = currentSpineIndex;
@@ -6048,8 +6059,8 @@ void publishRegeneratedCoverTemplate(const char* path, const std::string& produc
 }
 }  // namespace
 
-void EpubReaderActivity::stopCoverRegenWorker() {
-  if (coverRegenWorker_ == nullptr) return;
+bool EpubReaderActivity::stopCoverRegenWorker() {
+  if (coverRegenWorker_ == nullptr) return true;
   if (coverRegenWorker_->cancel()) {
     // Copy the result before the object dies; on a join timeout nobody
     // publishes — the generated cache file is still validated on next load.
@@ -6057,11 +6068,12 @@ void EpubReaderActivity::stopCoverRegenWorker() {
     const std::string path = coverRegenWorker_->bookPath();
     coverRegenWorker_.reset();
     publishRegeneratedCoverTemplate(path.c_str(), produced);
-  } else {
-    // The task still touches this object: release without destroying.
-    LOG_ERR("ERS", "Cover regen worker did not stop — releasing without destroy");
-    (void)coverRegenWorker_.release();
+    return true;
   }
+  // The task still touches this object: release without destroying.
+  LOG_ERR("ERS", "Cover regen worker did not stop — releasing without destroy");
+  (void)coverRegenWorker_.release();
+  return false;
 }
 #endif
 

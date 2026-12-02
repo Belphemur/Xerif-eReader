@@ -54,7 +54,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // One deferred cover-cache regeneration per book open; stopped on exit.
   std::unique_ptr<CoverCacheRegenWorker> coverRegenWorker_;
   // A wedged join releases ownership without destroying the task-owned object.
-  void stopCoverRegenWorker();
+  // Returns false when the task survived the join timeout; callers that need
+  // an empty cache dir must defer their work.
+  bool stopCoverRegenWorker();
 #endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
