@@ -207,24 +207,29 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       return;
     }
 #else
+    // No PSRAM: there is no reader regeneration worker, so this is the only
+    // recovery path for a missing EPUB thumbnail. Keep the synchronous
+    // generation contract these boards have always had.
     if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
 #endif
 
-    if (Txt::isTxtOrMd(book.path)) {
-      // TXT companions keep their existing synchronous generation contract.
-      if (Txt::findCompanionCoverImage(book.path).empty()) {
-        book.coverBmpPath.clear();
-        return;
-      }
-      showLoadingOnce();
-      if (epub->generateThumbBmpFromSource(height, homeSleepCoverCropped())) {
-        rememberCoverTemplate(book, epub->lastThumbTemplate());
-        return;
-      }
-    } else {
-      // EPUB covers never decode on the home render path; the next book open
-      // schedules the one-shot regeneration worker.
+#if defined(BOARD_HAS_PSRAM)
+    // PSRAM EPUB covers never decode on the home render path; the next book
+    // open schedules the one-shot regeneration worker. TXT companions keep
+    // their synchronous generation contract.
+    if (!Txt::isTxtOrMd(book.path)) {
       book.coverBmpPath.clear();
+      return;
+    }
+#endif
+
+    if (Txt::isTxtOrMd(book.path) && Txt::findCompanionCoverImage(book.path).empty()) {
+      book.coverBmpPath.clear();
+      return;
+    }
+    showLoadingOnce();
+    if (epub->generateThumbBmpFromSource(height, homeSleepCoverCropped())) {
+      rememberCoverTemplate(book, epub->lastThumbTemplate());
       return;
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
