@@ -5,7 +5,7 @@ folder — **do not hand-edit**; edit the record, then run
 `python3 scripts/build_design_index.py`. The repo-root `AGENTS.md` links
 here and is not updated per record.
 
-**59 top-level records.** One file per decision
+**60 top-level records.** One file per decision
 (`YYYY-MM-DD-topic.md`); the date+slug is the identity — never renumber
 or reuse one. A superseding decision is a NEW record that flips the old
 one's Status to superseded; accepted records are never rewritten in
@@ -59,6 +59,7 @@ way it is.
 | [2026-11-26-ttf-image-next-chapter-sighting.md](2026-11-26-ttf-image-next-chapter-sighting.md) | TTF image predecode — next-chapter sighting (chapter-boundary warm caches) | 2026-11-26 |
 | [2026-12-01-home-thumb-atkinson.md](2026-12-01-home-thumb-atkinson.md) | Home Thumb Bake — Legacy Atkinson for the 1-bit Section | 2026-12-01 |
 | [2026-12-02-cover-cache-lifecycle.md](2026-12-02-cover-cache-lifecycle.md) | Cover Cache Lifecycle — Show the Old, Regenerate in the Background on Open | 2026-12-02 |
+| [2026-12-02-css-psram-heap-gate.md](2026-12-02-css-psram-heap-gate.md) | CSS parsing: PSRAM-first allocation and routed-pool heap gate | 2026-12-02 |
 
 ## Draft / pending
 
