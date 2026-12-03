@@ -260,11 +260,17 @@ Example item:
 }
 ```
 
+`category` is the settings-page group. It is missing for settings that have no
+group, such as the OPDS download options, which the page shows in its OPDS
+section instead. Settings for hardware the board lacks, such as the frontlight
+on an X4, are left out of both the list and `POST /api/settings`.
+
 `value` is always an index into `options`, never the option's text. `fontSize`
 is one of the settings whose `options` are built at request time — they are the
-point sizes the selected font family actually ships, so a family installed at
-10/12/14 offers three options. (`fontFamily` and `dictionaryName` vary the same
-way, from the SD card contents.)
+point sizes the selected font family actually ships: a `.cpfont` family installed
+at 10/12/14 pt offers three options, the built-in family offers 12/14/16/18 pt.
+Native-TTF point sizes use the separate `ttfFontPointSize` setting. (`fontFamily`
+and `dictionaryName` vary the same way, from the SD card contents.)
 
 Types:
 

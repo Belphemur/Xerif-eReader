@@ -272,31 +272,32 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_TOUCH_IDLE_GESTURE, &CrossPointSettings::touchIdleSleepGesture,
                            "touchIdleSleepGesture", StrId::STR_CAT_SYSTEM));
 
-  // OPDS download folder: persisted + web-exposed, but category-less so it
-  // is hidden from the on-device Settings screen (edited via OPDS UI).
+  // OPDS download options: category-less, so neither the device Settings
+  // screen nor the web settings cards list them; both OPDS server screens do.
   emit(SettingInfo::String(StrId::STR_OPDS_DOWNLOAD_FOLDER, &SETTINGS.opdsDownloadFolder[0],
                            sizeof(SETTINGS.opdsDownloadFolder), "opdsDownloadFolder"));
-  // Native-TTF reader font selection (design §3.6): persisted + web-exposed,
-  // category-less — the on-device Font tab (§12) owns these on TTF builds.
+  // Native-TTF reader font selection (design §3.6): persisted and available to
+  // the web API, category-less so no web card or device row lists them; the
+  // on-device Font tab (§12) owns these on TTF builds.
   emit(SettingInfo::Enum(StrId::STR_FONT, &CrossPointSettings::readerFontEngine,
                          {StrId::STR_ENGINE_BITMAP, StrId::STR_ENGINE_TTF}, "readerFontEngine"));
   emit(SettingInfo::String(StrId::STR_FONT, &SETTINGS.ttfFontFamilyName[0], sizeof(SETTINGS.ttfFontFamilyName),
                            "ttfFontFamilyName"));
   emit(SettingInfo::Value(StrId::STR_FONT_SIZE, &CrossPointSettings::ttfFontPointSize, {8, 72, 1}, "ttfFontPointSize"));
-  // OPDS download filename format: persisted + web-exposed, category-less so it
-  // is hidden from the on-device Settings screen (cycled from the OPDS UI).
   emit(SettingInfo::Enum(StrId::STR_OPDS_FILENAME_FORMAT, &CrossPointSettings::opdsFilenameFormat,
                          {StrId::STR_FMT_AUTHOR_TITLE, StrId::STR_FMT_TITLE_AUTHOR, StrId::STR_FMT_TITLE},
                          "opdsFilenameFormat"));
 
-  // Frontlight quick-panel state: persisted and web-exposed, but hidden
-  // from the on-device Settings screen because the swipe panel owns it.
+  // Frontlight quick-panel state: the swipe panel owns it on the device, and
+  // its category is a web group only, so the device Settings screen leaves it out.
   emit(SettingInfo::Value(StrId::STR_BRIGHTNESS, &CrossPointSettings::frontlightBrightness, {0, 100, 5},
-                          "frontlightBrightness"));
+                          "frontlightBrightness", StrId::STR_FRONTLIGHT));
 #if FREEINK_CAP_WARMLIGHT
-  emit(SettingInfo::Value(StrId::STR_WARMTH, &CrossPointSettings::frontlightWarmth, {0, 100, 5}, "frontlightWarmth"));
+  emit(SettingInfo::Value(StrId::STR_WARMTH, &CrossPointSettings::frontlightWarmth, {0, 100, 5}, "frontlightWarmth",
+                          StrId::STR_FRONTLIGHT));
 #endif
-  emit(SettingInfo::Toggle(StrId::STR_FRONTLIGHT, &CrossPointSettings::frontlightOn, "frontlightOn"));
+  emit(SettingInfo::Toggle(StrId::STR_FRONTLIGHT, &CrossPointSettings::frontlightOn, "frontlightOn",
+                           StrId::STR_FRONTLIGHT));
 
   // --- KOReader Sync (web-only, uses KOReaderCredentialStore) ---
   emit(SettingInfo::DynamicString(
