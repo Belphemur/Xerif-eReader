@@ -1,6 +1,9 @@
 #pragma once
+#include <Memory.h>
+
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "./FileBrowserActivity.h"
@@ -31,8 +34,9 @@ class HomeActivity final : public Activity {
   int continueReadingProgress = -1;
   bool coverRendered = false;      // Track if cover has been rendered once
   bool coverBufferStored = false;  // Track if cover buffer is stored
-  uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
-  size_t coverBufferSize = 0;      // Bytes allocated to coverBuffer
+  PoolBytes coverBuffer;           // Cover snapshot, pool-allocated (PSRAM preferred)
+  static_assert(std::is_same_v<decltype(coverBuffer), PoolBytes>);
+  size_t coverBufferSize = 0;  // Bytes allocated to coverBuffer
   // Output polarity the snapshot was taken in (night mode stores images pre-inverted).
   bool coverBufferInverted = false;
   // Logical rect last passed to drawRecentBookCover. The cover snapshot only

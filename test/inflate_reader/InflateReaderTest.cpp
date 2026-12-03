@@ -105,6 +105,20 @@ TEST(InflateReader, InitWithSegmentsRejectsMissingSegment) {
   EXPECT_FALSE(reader.initWithSegments(segments));
 }
 
+TEST(InflateReader, ContiguousRingIsZeroInitialisedAfterPoolAllocation) {
+  InflateReader reader;
+  ASSERT_TRUE(reader.init(true));
+
+  // The uzlib callback contract puts decomp at offset zero of InflateReader.
+  auto* state = reinterpret_cast<uzlib_uncomp*>(&reader);
+  ASSERT_EQ(state->dict_size, InflateReader::RING_BYTES);
+  ASSERT_NE(state->dict_segs[0], nullptr);
+  for (size_t i = 0; i < InflateReader::RING_BYTES; i += 4096) {
+    EXPECT_EQ(state->dict_segs[0][i], 0) << "at " << i;
+  }
+  EXPECT_EQ(state->dict_segs[0][InflateReader::RING_BYTES - 1], 0);
+}
+
 TEST(InflateReader, OneShotModeStillDecodes) {
   const std::vector<uint8_t> plain = makeLongDistanceData(48 * 1024);
   const std::vector<uint8_t> packed = deflateRaw(plain);

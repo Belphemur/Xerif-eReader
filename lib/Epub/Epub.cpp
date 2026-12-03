@@ -12,12 +12,10 @@
 #include <Txt.h>
 #include <Utf8.h>
 #include <ZipFile.h>
-#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
 #include <atomic>
-#include <cstdlib>
 #include <cstring>
 #include <string_view>
 #include <vector>
@@ -572,16 +570,14 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
 #endif
 #ifdef BOARD_HAS_PSRAM
   // Parse the ZIP central directory once and cache entry info in PSRAM.
-  void* p = heap_caps_malloc(sizeof(ZipFileCache), MALLOC_CAP_SPIRAM);
-  if (p) {
-    new (p) ZipFileCache();  // placement-new
-    zipCache_ = std::unique_ptr<ZipFileCache, ZipFileCacheDeleter>(static_cast<ZipFileCache*>(p), kZipFileCacheDeleter);
-    if (zipCache_) {
-      zipCache_->load(filepath);
-    }
+  // PSRAM-only placement is intentional: a full PSRAM leaves no cache rather
+  // than draining the internal heap needed by the render path.
+  void* cacheBlock = psramBlockAlloc(alignof(ZipFileCache), sizeof(ZipFileCache));
+  if (cacheBlock) {
+    zipCache_.reset(new (cacheBlock) ZipFileCache());
+    zipCache_->load(filepath);
   } else {
-    LOG_ERR("EBP", "Failed to allocate ZipFileCache in PSRAM (%u bytes); continuing without cache",
-            static_cast<unsigned>(sizeof(ZipFileCache)));
+    LOG_ERR("EBP", "OOM: ZipFileCache in PSRAM (%zu bytes); continuing without cache", sizeof(ZipFileCache));
   }
 #endif
 
@@ -1533,7 +1529,7 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
     const size_t plainSize = decryptor->decryptedSize(path);
     if (plainSize > SIZE_MAX - (trailingNullByte ? 1 : 0)) return nullptr;
     const size_t total = plainSize + (trailingNullByte ? 1 : 0);
-    uint8_t* content = static_cast<uint8_t*>(malloc(total > 0 ? total : 1));
+    PoolBytes content = poolMakeBytes(total > 0 ? total : 1);
     if (!content) {
       LOG_ERR("EBP", "insufficient memory for %s (%u bytes)", path.c_str(), static_cast<unsigned>(total));
       return nullptr;
@@ -1542,7 +1538,7 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
       uint8_t* data;
       size_t capacity;
       size_t written;
-    } state{content, plainSize, 0};
+    } state{content.get(), plainSize, 0};
     auto append = [](void* context, const uint8_t* data, size_t size) {
       auto* target = static_cast<BufferSink*>(context);
       if (size > target->capacity - target->written) return false;
@@ -1551,13 +1547,12 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
       return true;
     };
     if (!decryptor->decryptToSink(path, append, &state) || state.written != plainSize) {
-      free(content);
       LOG_ERR("EBP", "content read failed for %s", path.c_str());
       return nullptr;
     }
     if (trailingNullByte) content[plainSize] = 0;
     if (size) *size = plainSize;
-    return content;
+    return content.release();
   }
 
   const auto content = ZipFile(filepath).readFileToMemory(path.c_str(), size, trailingNullByte);
@@ -1880,20 +1875,10 @@ void Epub::ZipFileCache::unload() {
 }
 
 #ifdef BOARD_HAS_PSRAM
-// PSRAM deleter for the ZipFileCache object itself: placement-new'd in load()
-// via heap_caps_malloc(MALLOC_CAP_SPIRAM). The matching free MUST be
-// heap_caps_free to release the cap-matched allocation; default_delete's
-// `delete` would call operator delete, which on ESP-IDF routes to
-// heap_caps_free (works in practice) but is not cap-safe in general.
-// CodeRabbit IPVX: make the deleter a function pointer to avoid the
-// unique_ptr<ChapterHtmlSlimParser> static_assert issue (this is a leaf
-// type so the static_assert passes, but the function-pointer form is the
-// project convention).
-void Epub::ZipFileCache::deleteSelfPsram(ZipFileCache* p) {
-  if (p) {
-    p->~ZipFileCache();
-    heap_caps_free(p);
-  }
+void Epub::ZipFileCacheDeleter::operator()(ZipFileCache* p) const {
+  if (!p) return;
+  p->~ZipFileCache();
+  psramBlockFree(p);
 }
 #endif
 #endif

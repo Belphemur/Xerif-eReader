@@ -11,13 +11,16 @@
 // unload, a zero-entry archive, and a failed load leaving the cache unloaded.
 
 #include <Epub.h>
+#include <Memory.h>
 #include <ZipFile.h>
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -55,6 +58,8 @@ std::vector<uint8_t> emptyZipBytes() {
 }
 
 }  // namespace
+
+static_assert(std::is_empty_v<Epub::ZipFileCacheDeleter>);
 
 class ZipFileCacheTest : public ::testing::Test {
  protected:
@@ -103,6 +108,30 @@ class ZipFileCacheTest : public ::testing::Test {
 
   fs::path tmpDir_;
 };
+
+TEST_F(ZipFileCacheTest, EpubOwnsAndUnloadsAPoolAllocatedCache) {
+  Epub epub(copyRealEpub(), (tmpDir_ / ".crosspoint").string());
+  ASSERT_TRUE(epub.load(/*buildIfMissing=*/true, /*skipLoadingCss=*/true));
+  // The deleter must call the destructor and return the same pool block; a
+  // mismatched free would abort or corrupt the host heap here.
+  epub.unloadZipFileCache();
+  EXPECT_TRUE(epub.getCachePath().size() > 0);
+}
+
+TEST_F(ZipFileCacheTest, EncryptedItemBufferKeepsTrailingNullByte) {
+  const fs::path protectedBook = tmpDir_ / "protected.epub";
+  fs::copy_file(TEST_EPUB_SOURCE, protectedBook, fs::copy_options::overwrite_existing);
+  Epub epub(protectedBook.string(), (tmpDir_ / ".crosspoint").string());
+  ASSERT_TRUE(epub.load(/*buildIfMissing=*/true, /*skipLoadingCss=*/true));
+
+  size_t plainSize = 0;
+  uint8_t* raw = epub.readItemContentsToBytes("encrypted/secret.css", &plainSize, /*trailingNullByte=*/true);
+  ASSERT_NE(raw, nullptr);
+  PoolBytes content{raw};  // same RAII handle the production callers use
+  EXPECT_EQ(plainSize, 5u);
+  EXPECT_EQ(memcmp(content.get(), "hello", 5), 0);
+  EXPECT_EQ(content[plainSize], 0);
+}
 
 TEST_F(ZipFileCacheTest, LoadPopulatesAndServesHitsAndMisses) {
   const std::string epubPath = copyRealEpub();

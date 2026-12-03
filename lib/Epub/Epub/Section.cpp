@@ -9,9 +9,7 @@
 #include <Memory.h>
 #include <Serialization.h>
 #include <esp_system.h>
-#if defined(ESP_PLATFORM) || defined(BOARD_HAS_PSRAM)
-#include <esp_heap_caps.h>
-#endif
+
 #include <algorithm>
 #include <new>
 
@@ -408,29 +406,37 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
   return buildComplete_;
 }
 
+PoolArena Section::makeLutArena(const LutStorage& blocks) {
+  PoolArena arena;
+  for (const auto& block : blocks) arena.addBlock(block.get(), kLutSegmentBytes);
+  return arena;
+}
+
+Section::BuildContext::BuildContext(LutStorage lutBlocks)
+    : lutStorage(std::move(lutBlocks)), lutArena(makeLutArena(lutStorage)), lut{LutAllocator{&lutArena}} {}
+
 void Section::BuildDeleter::operator()(BuildContext* b) const {
   if (!b) return;
   b->~BuildContext();
-#ifdef BOARD_HAS_PSRAM
-  heap_caps_free(b);
-#else
-  ::operator delete(b);
-#endif
+  poolFree(b);
 }
 
-Section::BuildPtr Section::makeBuild() {
-#ifdef BOARD_HAS_PSRAM
-  // Allocate in PSRAM, keeping DRAM free for the active render path.
-  // BuildContext contains a unique_ptr<ChapterHtmlSlimParser> (complete type
-  // only visible in this .cpp), so we use raw heap_caps_malloc + placement new.
-  // BuildDeleter (the unique_ptr's deleter) is stateless — EBO means it
-  // adds zero bytes overhead vs unique_ptr<BuildContext> with default_delete.
-  void* mem = heap_caps_malloc(sizeof(BuildContext), MALLOC_CAP_SPIRAM);
-  if (!mem) return nullptr;
-  return BuildPtr(new (mem) BuildContext());
-#else
-  return BuildPtr(new (std::nothrow) BuildContext());
-#endif
+Section::BuildPtr Section::makeBuild(LutFactory allocateLut) {
+  // Reserve every LUT segment before constructing the deque: node/map
+  // allocations then come from checked blocks, never from a null allocator.
+  LutStorage lutBlocks;
+  for (auto& block : lutBlocks) {
+    block = allocateLut(kLutSegmentBytes);
+    if (!block) {
+      LOG_ERR("SCT", "OOM: page LUT (%zu bytes)", kLutArenaBytes);
+      return nullptr;
+    }
+  }
+  // BuildContext contains a unique_ptr<ChapterHtmlSlimParser> (complete only
+  // here), so placement-new over a pool block is the construction seam.
+  PoolBytes block = poolMakeAlignedBytes(alignof(BuildContext), sizeof(BuildContext));
+  if (!block) return nullptr;
+  return BuildPtr(new (block.release()) BuildContext(std::move(lutBlocks)));
 }
 
 bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
@@ -444,6 +450,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   }
   buildComplete_ = false;
   builtPageCount_ = 0;
+  lutOverflow_ = false;
   // Pages from a loaded partial stay readable (from filePath) while this build writes
   // to the tmp .bin, so availability never drops below the partial's watermark.
   pageCount = partial_ ? partialPageCount_ : 0;
@@ -648,6 +655,11 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
       spec.focusReadingEnabled,
       [this](std::unique_ptr<Page> page, const uint16_t paragraphIndex, const uint16_t listItemIndex,
              const uint32_t visibleTextOffset) {
+        if (build_->lut.size() >= kMaxLutPages) {
+          lutOverflow_ = true;
+          if (build_->parser) build_->parser->requestStop();
+          return;
+        }
         build_->lut.push_back(
             {this->onPageComplete(std::move(page)), paragraphIndex, listItemIndex, visibleTextOffset});
       },
@@ -711,6 +723,11 @@ bool Section::buildSomeMore(const int maxPages, bool (*yieldNow)()) {
   const int startCount = builtPageCount_;
   for (;;) {
     const auto status = build_->parser->parseStep();
+    if (lutOverflow_) {
+      LOG_ERR("SCT", "Page LUT cap reached (%u pages); failing build", static_cast<unsigned>(kMaxLutPages));
+      abandonBuild(/*keepPartial=*/false);
+      return false;
+    }
     if (status == ChapterHtmlSlimParser::ParseStatus::Error) {
       LOG_ERR("SCT", "Parse error during incremental build");
       // Layout OOM is transient: keep the pre-existing partial readable and

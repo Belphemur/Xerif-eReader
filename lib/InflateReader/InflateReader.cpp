@@ -1,9 +1,5 @@
 #include "InflateReader.h"
 
-#ifdef ESP_PLATFORM
-#include <esp_heap_caps.h>
-#endif
-
 #include <cstring>
 #include <type_traits>
 
@@ -21,13 +17,10 @@ bool InflateReader::init(const bool streaming) {
   deinit();  // free any previously allocated ring buffer and reset state
 
   if (streaming) {
-#ifdef ESP_PLATFORM
-    ringBuffer = static_cast<uint8_t*>(heap_caps_malloc(INFLATE_DICT_SIZE, MALLOC_CAP_SPIRAM));
-#endif
-    if (!ringBuffer) {
-      ringBuffer = static_cast<uint8_t*>(malloc(INFLATE_DICT_SIZE));
-    }
+    ringStorage = poolMakeBytes(INFLATE_DICT_SIZE);
+    ringBuffer = ringStorage.get();
     if (!ringBuffer) return false;
+    // Pool bytes are not initialised; uzlib back-references start from zero.
     memset(ringBuffer, 0, INFLATE_DICT_SIZE);
     streamingMode = true;
   }
@@ -52,11 +45,7 @@ bool InflateReader::initWithSegments(uint8_t* const (&segments)[RING_SEGMENTS]) 
 }
 
 void InflateReader::deinit() {
-#ifdef ESP_PLATFORM
-  heap_caps_free(ringBuffer);
-#else
-  free(ringBuffer);
-#endif
+  ringStorage.reset();
   ringBuffer = nullptr;
   streamingMode = false;
   memset(&decomp, 0, sizeof(decomp));

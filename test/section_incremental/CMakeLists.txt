@@ -1,5 +1,6 @@
 add_executable(SectionIncrementalTest
   SectionIncrementalTest.cpp
+  MemoryRoutingPinTest.cpp
   ParserLinkStubs.cpp
   ContentProtectionHostStub.cpp
   ${REPO_ROOT}/lib/Epub/Epub.cpp

@@ -1,11 +1,13 @@
 #pragma once
 #include <Memory.h>
 
+#include <array>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Epub.h"
@@ -15,8 +17,11 @@ class Page;
 class GfxRenderer;
 class ChapterHtmlSlimParser;
 class CssParser;
+class SectionLutTestAccess;
 
 class Section {
+  friend class SectionLutTestAccess;
+
   std::shared_ptr<Epub> epub;
   const int spineIndex;
   GfxRenderer& renderer;
@@ -34,11 +39,26 @@ class Section {
     uint16_t listItemIndex;
     uint32_t visibleTextOffset;
   };
+  // The LUT is capped at the page count the old vector note used as its
+  // example (1024). Beyond it the build fails cleanly instead of growing.
+  static constexpr size_t kMaxLutPages = 1024;
+  // deque nodes hold up to ~512 B of entries; the +4 nodes and slack cover
+  // pointer-map growth and alignment without a pool allocation after reserve.
+  static constexpr size_t kLutNodeBytes = 512;
+  static constexpr size_t kLutMaxNodes = (kMaxLutPages * sizeof(PageLutEntry) + kLutNodeBytes - 1) / kLutNodeBytes + 4;
+  // Eight 2 KiB blocks cover the bound without requiring one 15 KiB block on C3.
+  static constexpr size_t kLutSegmentBytes = 2 * 1024;
+  static constexpr size_t kLutSegmentCount = 8;
+  static_assert(kLutSegmentCount <= PoolArena::kMaxBlocks);
+  static constexpr size_t kLutArenaBytes = kLutSegmentBytes * kLutSegmentCount;
+  static_assert(kLutArenaBytes >= kLutMaxNodes * kLutNodeBytes + 1024);
+  using LutAllocator = BoundedPoolAllocator<PageLutEntry>;
+  using Lut = std::deque<PageLutEntry, LutAllocator>;
+  using LutStorage = std::array<PoolBytes, kLutSegmentCount>;
+  static PoolArena makeLutArena(const LutStorage& blocks);
   // Held only while an incremental build is in progress (see startBuild). Carries the
   // live parser plus the strings it references (the parser stores them by reference)
-  // and the in-RAM page-offset table. The table is a deque so it grows in small chunks: a vector
-  // doubling past 1024 pages needs 24 KB contiguous, and a failed allocation aborts. The deque
-  // (like the parser's anchor list) takes one ~0.5 KB node as soon as the build starts.
+  // and the in-RAM page-offset table.
   struct BuildContext {
     // Buffers/strings declared first so they are destroyed AFTER the parser
     // (C++ destroys members in reverse declaration order). This ensures the
@@ -46,10 +66,14 @@ class Section {
     // into the strings — runs while those allocations are still alive.
     PoolBytes htmlBuffer{nullptr};
     size_t htmlBufferSize = 0;
-    // The table is a deque so it grows in small chunks: a vector doubling past 1024 pages needs
-    // 24 KB contiguous, and a failed allocation aborts. The deque (like the parser's anchor list)
-    // takes one ~0.5 KB node as soon as the build starts.
-    std::deque<PageLutEntry> lut;
+    // Checked pool blocks feed every deque node/map allocation, so an insert
+    // can never reach a null allocator. Declared before the parser for teardown order.
+    LutStorage lutStorage;
+    PoolArena lutArena{};
+    Lut lut;
+
+    // Defined in Section.cpp, where ChapterHtmlSlimParser is complete.
+    explicit BuildContext(LutStorage lutBlocks);
     std::string parsePath;
     std::string contentBase;
     std::string imageBasePath;
@@ -71,20 +95,19 @@ class Section {
     std::unique_ptr<ChapterHtmlSlimParser> parser;
   };
   // build_ holds the active section's BuildContext (LUT + parser + working set).
-  // On PSRAM boards this is allocated from PSRAM; on non-PSRAM boards from DRAM.
-  // Allocation/deallocation is pool-agnostic via makeBuild() (Section.cpp),
-  // which selects the heap at compile time based on BOARD_HAS_PSRAM.
-  // The deleter is a stateless struct (empty — EBO applies, zero bytes
-  // overhead vs unique_ptr<BuildContext> with default_delete): it dispatches
-  // to heap_caps_free for PSRAM or operator delete for DRAM. The deleter body
-  // is defined in Section.cpp where ChapterHtmlSlimParser (a member of
-  // BuildContext) is complete. See: references/psram-section-build-context.md
+  // Allocation/deallocation goes through the Memory.h pool pair: PSRAM first,
+  // internal RAM fallback. The stateless deleter is empty (EBO, zero bytes
+  // over unique_ptr<BuildContext>) and is defined in Section.cpp, where
+  // ChapterHtmlSlimParser is complete.
   struct BuildDeleter {
     void operator()(BuildContext* b) const;
   };
+  static_assert(std::is_empty_v<BuildDeleter>);
   using BuildPtr = std::unique_ptr<BuildContext, BuildDeleter>;
-  static BuildPtr makeBuild();
+  using LutFactory = PoolBytes (*)(size_t);
+  static BuildPtr makeBuild(LutFactory allocateLut = poolMakeBytes);
   BuildPtr build_;
+  bool lutOverflow_ = false;
   bool buildComplete_ = false;
   // Pages laid out by the active build (== build_->lut.size()). Distinct from pageCount,
   // which is the pages *available to read* and also counts a loaded partial file's pages.

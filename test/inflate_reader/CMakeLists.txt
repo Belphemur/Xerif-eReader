@@ -8,6 +8,7 @@ add_executable(InflateReaderTest
 
 target_include_directories(InflateReaderTest PRIVATE
   ${REPO_ROOT}/lib/InflateReader
+  ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/lib/uzlib/src
 )
 
