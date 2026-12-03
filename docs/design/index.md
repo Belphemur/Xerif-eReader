@@ -60,6 +60,7 @@ way it is.
 | [2026-12-01-home-thumb-atkinson.md](2026-12-01-home-thumb-atkinson.md) | Home Thumb Bake — Legacy Atkinson for the 1-bit Section | 2026-12-01 |
 | [2026-12-02-cover-cache-lifecycle.md](2026-12-02-cover-cache-lifecycle.md) | Cover Cache Lifecycle — Show the Old, Regenerate in the Background on Open | 2026-12-02 |
 | [2026-12-02-css-psram-heap-gate.md](2026-12-02-css-psram-heap-gate.md) | CSS parsing: PSRAM-first allocation and routed-pool heap gate | 2026-12-02 |
+| [2026-12-02-memory-routing-bounded-containers.md](2026-12-02-memory-routing-bounded-containers.md) | Memory routing — one allocation funnel, bounded containers (analysis-driven) | 2026-12-02 |
 
 ## Draft / pending
 
@@ -79,7 +80,6 @@ regeneration.
 | [2026-11-07-dev-ota-slots.md](2026-11-07-dev-ota-slots.md) | Dev OTA slots — dual-slot firmware chooser, CI dev channel, recovery ladder | Draft for owner review (owner-directed implementation to follow) | 2026-11-07 |
 | [2026-11-10-tls-teardown.md](2026-11-10-tls-teardown.md) | TLS teardown between dev-picker list fetch and download — design + probe | probe round — one of the directive's two premises is contradicted by the | 2026-11-10 |
 | [2026-12-01-decryption-seam-consolidation.md](2026-12-01-decryption-seam-consolidation.md) | One decryption seam for both reader engines | Draft for owner review — directive: "Consolidation now, already | 2026-12-01 |
-| [2026-12-02-memory-routing-bounded-containers.md](2026-12-02-memory-routing-bounded-containers.md) | Memory routing — one allocation funnel, bounded containers (analysis-driven) | Draft for owner review | 2026-12-02 |
 
 ## Not in force
 

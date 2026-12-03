@@ -1,6 +1,6 @@
 # Memory routing — one allocation funnel, bounded containers (analysis-driven)
 
-Status: Draft for owner review
+Status: Accepted — implemented in PR #361 (squash bd523e460)
 
 Date: 2026-12-02
 
