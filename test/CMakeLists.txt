@@ -184,6 +184,7 @@ add_subdirectory(bmp_stream_writer)
 
 add_subdirectory(reader_session)
 add_subdirectory(plugin_catalog_paging)
+add_subdirectory(plugin_event_budget)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
