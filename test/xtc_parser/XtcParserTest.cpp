@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <limits>
+#include <utility>
 #include <vector>
 
 using namespace xtc;
@@ -136,11 +137,11 @@ TEST(XtcParser, TruncatedFirstPageKeepsContainerDepth) {
   EXPECT_EQ(parser.loadPage(0, buffer, sizeof(buffer)), 0u);
 }
 
-// Four pages, three chapters (1 / 2-3 / 4). Chapter records sit between the
-// header and the page table, matching the on-disk 96-byte record layout.
-std::vector<uint8_t> buildChapteredBook() {
+// Four pages with caller-supplied 1-based chapter ranges. Records sit between
+// the header and the page table, matching the on-disk 96-byte layout.
+std::vector<uint8_t> buildChapteredBook(const std::vector<std::pair<uint16_t, uint16_t>>& ranges) {
   constexpr uint32_t kPageCount = 4;
-  constexpr uint32_t kChapterCount = 3;
+  const size_t kChapterCount = ranges.size();
   constexpr size_t kChapterSize = 96;
   XtcHeader header{};
   header.magic = XTC_MAGIC;
@@ -164,19 +165,18 @@ std::vector<uint8_t> buildChapteredBook() {
   for (uint32_t i = 0; i < kPageCount; ++i) {
     std::memcpy(bytes.data() + header.pageTableOffset + i * sizeof(entry), &entry, sizeof(entry));
   }
-  const uint16_t ranges[][2] = {{1, 1}, {2, 3}, {4, 4}};
-  for (uint32_t i = 0; i < kChapterCount; ++i) {
+  for (size_t i = 0; i < kChapterCount; ++i) {
     uint8_t* record = bytes.data() + header.chapterOffset + i * kChapterSize;
     std::memset(record, 0, kChapterSize);
     record[0] = static_cast<uint8_t>('C' + i);
-    std::memcpy(record + 0x50, &ranges[i][0], sizeof(uint16_t));
-    std::memcpy(record + 0x52, &ranges[i][1], sizeof(uint16_t));
+    std::memcpy(record + 0x50, &ranges[i].first, sizeof(uint16_t));
+    std::memcpy(record + 0x52, &ranges[i].second, sizeof(uint16_t));
   }
   return bytes;
 }
 
 TEST(XtcParser, ChapterBoundaryProbeAvoidsFullChapterTable) {
-  Storage.setFile(kPath, buildChapteredBook());
+  Storage.setFile(kPath, buildChapteredBook({{1, 1}, {2, 3}, {4, 4}}));
   XtcParser parser;
   ASSERT_EQ(parser.open(kPath), XtcError::OK);
   ASSERT_TRUE(parser.hasChapters());
@@ -188,6 +188,15 @@ TEST(XtcParser, ChapterBoundaryProbeAvoidsFullChapterTable) {
   // The chapter UI still gets names when it asks for them.
   EXPECT_EQ(parser.getChapters().size(), 3u);
   EXPECT_EQ(parser.getChapters()[0].name, "C");
+}
+
+TEST(XtcParser, SingleChapterBookUsesProgressFallback) {
+  Storage.setFile(kPath, buildChapteredBook({{1, 4}}));
+  XtcParser parser;
+  ASSERT_EQ(parser.open(kPath), XtcError::OK);
+  ASSERT_TRUE(parser.hasChapters());
+  EXPECT_FALSE(parser.hasTwoValidChapters());
+  EXPECT_FALSE(parser.isInLastTwoChapters(3));
 }
 
 }  // namespace

@@ -35,9 +35,11 @@ struct ChapterBoundary {
 };
 
 ChapterBoundary xtcChapterBoundary(Xtc& xtc, const uint32_t currentPage) {
-  if (!xtc.hasChapters()) return {};
+  if (!xtc.hasChapters() || !xtc.hasTwoValidChapters()) return {};
   // The parser caches only the second-to-last chapter's start page; calling
   // getChapters() here would materialise every chapter name on a page turn.
+  // With fewer than two valid chapters there is no chapter boundary, so the
+  // policy falls back to its 1% progress band.
   return {true, xtc.isInLastTwoChapters(currentPage)};
 }
 }  // namespace

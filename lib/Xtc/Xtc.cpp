@@ -129,6 +129,8 @@ const std::vector<xtc::ChapterInfo>& Xtc::getChapters() {
 
 bool Xtc::isInLastTwoChapters(const uint32_t page) { return loaded && parser && parser->isInLastTwoChapters(page); }
 
+bool Xtc::hasTwoValidChapters() { return loaded && parser && parser->hasTwoValidChapters(); }
+
 std::string Xtc::getCoverBmpPath() const { return cachePath + "/cover.bmp"; }
 
 bool Xtc::generateCoverBmp() const {

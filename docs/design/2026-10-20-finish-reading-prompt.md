@@ -278,6 +278,13 @@ to BOTH bands latched (a reader who said "keep reading" before this change
 does not suddenly get re-prompted). Binary-format change follows
 `.agents/rules/generated-files-cache.md` versioning rules.
 
+**As implemented (2026-12-03):** the two latches reuse spare bits 3/4 of the
+existing 135-byte v8 flags byte; legacy bit 2 is read-only and maps to both
+latches on load. No version bump is needed because the record size and all
+existing fields are unchanged. Older firmware ignores the new bits, so a
+firmware downgrade can re-offer a dismissed prompt; downgrade is not a
+supported contract for this change.
+
 ### ADR-8: Bands — 5% left, then the last-2-chapters boundary
 
 `finish_prompt::evaluate()` loses the 10% band:

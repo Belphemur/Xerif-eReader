@@ -425,17 +425,26 @@ XtcError XtcParser::readLastTwoChapterStarts() {
   return XtcError::OK;
 }
 
+void XtcParser::ensureLastTwoLoaded() {
+  if (m_lastTwoLoaded) return;
+  const XtcError err = readLastTwoChapterStarts();
+  if (err != XtcError::OK) {
+    LOG_ERR("XTC", "Failed chapter-boundary probe: %s", errorToString(err));
+    m_hasLastTwo = false;
+  }
+  m_lastTwoLoaded = true;
+}
+
 bool XtcParser::isInLastTwoChapters(const uint32_t page) {
   if (!m_hasChapters) return false;
-  if (!m_lastTwoLoaded) {
-    const XtcError err = readLastTwoChapterStarts();
-    if (err != XtcError::OK) {
-      LOG_ERR("XTC", "Failed chapter-boundary probe: %s", errorToString(err));
-      m_hasLastTwo = false;
-    }
-    m_lastTwoLoaded = true;
-  }
+  ensureLastTwoLoaded();
   return m_hasLastTwo && page >= m_secondLastChapterStart;
+}
+
+bool XtcParser::hasTwoValidChapters() {
+  if (!m_hasChapters) return false;
+  ensureLastTwoLoaded();
+  return m_hasLastTwo;
 }
 
 const std::vector<ChapterInfo>& XtcParser::getChapters() {

@@ -79,6 +79,9 @@ class XtcParser {
   // the second-to-last chapter's start page, never chapter names or the full
   // table (which getChapters() lazily materialises for the chapter UI).
   bool isInLastTwoChapters(uint32_t page);
+  // False when chapter metadata exists but fewer than two valid chapters:
+  // the finish policy must then use its 1% progress fallback.
+  bool hasTwoValidChapters();
 
   // Error information
   XtcError getLastError() const { return m_lastError; }
@@ -109,6 +112,7 @@ class XtcParser {
   XtcError readChapters();
   XtcError chapterRecordArea(uint64_t& offset, size_t& count);
   XtcError readLastTwoChapterStarts();
+  void ensureLastTwoLoaded();
   bool readPageTableEntry(uint32_t pageIndex, PageInfo& info);
 
   // File handle management — reopen on demand, close after use

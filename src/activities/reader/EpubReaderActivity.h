@@ -233,13 +233,13 @@ class EpubReaderActivity final : public ReaderActivity {
   bool currentPageReadingSecondsForStats(uint32_t& seconds) const;
   void recordCurrentPageReadingTime();
   void recordForwardPagePaceSample(uint32_t seconds, uint16_t wordsOnPage);
-  // Finish-reading prompt (docs/design/2026-10-20-finish-reading-prompt.md):
-  // fires on settled frames after forward progress crosses the 10/5/1%
-  // remaining bands. lastPromptProgress is the UNROUNDED progress percent at
-  // the last settled evaluation (rounding to an int would swallow a turn like
-  // 98.6% → 99.1%: both round to 99, and then ≥99.5% suppresses the 1% band
-  // forever), so backward jumps never fire and firing resumes when progress
-  // moves forward again (ADR-5).
+  // Finish-reading prompt (docs/design/2026-10-20-finish-reading-prompt.md,
+  // Amendment 2): fires on settled frames at 5% left and at the last-two-
+  // chapters boundary (1% progress fallback). lastPromptProgress is the
+  // UNROUNDED percent at the last settled evaluation (rounding to an int would
+  // swallow a turn like 98.6% → 99.1%: both round to 99, and then ≥99.5%
+  // suppresses the late band forever), so backward jumps never fire and
+  // firing resumes when progress moves forward again (ADR-5).
   float lastPromptProgress = -1.0f;
   // Performance guard for maybePromptFinishReading(): the spine walk in
   // computeBookProgressPercent runs on every settled loop pass otherwise.

@@ -47,7 +47,7 @@ class FinishReadingPromptActivity final : public Activity, private UiAppHost {
   static void onContinueEvent(const freeink::ui::ActionEvent& event, void* user);
   void buildPromptScreen(UiScreen& screen);
 
-  // Remaining-percent hero readout (e.g. 10 -> "10% left to read").
+  // Remaining-percent hero readout (e.g. 5 -> "5% left to read").
   uint8_t percentRemaining;
   ButtonNavigator buttonNavigator;
 
