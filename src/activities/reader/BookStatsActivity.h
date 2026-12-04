@@ -3,6 +3,7 @@
 #include <string>
 
 #include "BookReadingStats.h"
+#include "CompletionHandoff.h"
 #include "GlobalReadingStats.h"
 #include "activities/Activity.h"
 
@@ -23,6 +24,9 @@ class BookStatsActivity final : public Activity {
   int titleX = 0;              // cached text origin (screenWidth - titleWidth) / 2
   BookReadingStats stats;
   GlobalReadingStats globalStats;
+  // ADR-10: target of an End-of-Book pick. Only achievement instances opened
+  // from a reader carry one; stats-menu instances stay stateless.
+  CompletionHandoff handoff;
   GfxRenderer::Orientation previousOrientation = GfxRenderer::Orientation::Portrait;
   Page page = Page::Summary;
   int selectedEditField = 0;
@@ -32,6 +36,7 @@ class BookStatsActivity final : public Activity {
   void cycleEditField();
   void adjustSelectedDateField(int delta);
   void applyCompletedState(bool completed);
+  void deliverHandoff();
   ReadingStatsDate defaultDateForField(bool finishedField) const;
   void clearEditedDate(bool finishedField);
   bool shouldClearDateOnAdjust(const ReadingStatsDate& date, bool finishedField, int fieldIndex, int delta) const;
@@ -42,7 +47,8 @@ class BookStatsActivity final : public Activity {
   explicit BookStatsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string title,
                              std::string author, const BookReadingStats& stats, std::string bookCachePath = {},
                              const GlobalReadingStats& initialGlobalStats = {},
-                             InitialPage initialPage = InitialPage::Summary);
+                             InitialPage initialPage = InitialPage::Summary,
+                             const CompletionHandoff& completionHandoff = {});
   void onEnter() override;
   void onExit() override;
   void loop() override;

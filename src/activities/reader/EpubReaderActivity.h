@@ -255,8 +255,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // Completion/achievement flow: real end auto-completes, while a final-page
   // or 100% exit asks first and latches a declined prompt.
   void onGoHomeRequested() override;
+  void onCompletionExitRequested(const CompletionHandoff& handoff) override;
   void setBookCompleted(bool completed);
-  void goHomeOrShowCompletionAchievement();
+  void goHomeOrShowCompletionAchievement(const CompletionHandoff& handoff = {});
   // Imports only user-editable completion state saved by BookStatsActivity;
   // live session counters stay authoritative in memory.
   void applyBookStatsEditsFromDisk();

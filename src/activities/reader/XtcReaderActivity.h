@@ -52,8 +52,9 @@ class XtcReaderActivity final : public ReaderActivity {
   void maybePromptFinishReading();
 
   void onGoHomeRequested() override;
+  void onCompletionExitRequested(const CompletionHandoff& handoff) override;
   void setBookCompleted(bool completed);
-  void goHomeOrShowCompletionAchievement();
+  void goHomeOrShowCompletionAchievement(const CompletionHandoff& handoff = {});
   void syncFinishedBookIndex();
   BookReadingStats achievementStatsPreview() const;
   float getCurrentBookProgressPercent() const;

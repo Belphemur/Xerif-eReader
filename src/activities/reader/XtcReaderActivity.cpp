@@ -143,7 +143,7 @@ void XtcReaderActivity::maybePromptFinishReading() {
   // reader-owned; the pure policy only consumes the resulting verdict.
   const ChapterBoundary boundary = xtcChapterBoundary(*xtc, currentPage);
   const finish_prompt::Input input{.progressPercent = progress,
-                                   .settingEnabled = SETTINGS.finishReadingPrompt,
+                                   .settingEnabled = SETTINGS.finishReadingPrompt != 0,
                                    .bookCompleted = stats.isCompleted,
                                    .hasChapterMetadata = boundary.hasMetadata,
                                    .enteredLastTwoChapters = boundary.enteredLastTwo,
@@ -229,7 +229,7 @@ BookReadingStats XtcReaderActivity::achievementStatsPreview() const {
   return preview;
 }
 
-void XtcReaderActivity::goHomeOrShowCompletionAchievement() {
+void XtcReaderActivity::goHomeOrShowCompletionAchievement(const CompletionHandoff& handoff) {
   const uint32_t pageCount = xtc ? xtc->getPageCount() : 0;
   const bool atEndOfBook = xtc && pageCount > 0 && currentPage >= pageCount;
   const bool onFinalPage = xtc && pageCount > 0 && currentPage == pageCount - 1;
@@ -244,14 +244,14 @@ void XtcReaderActivity::goHomeOrShowCompletionAchievement() {
     auto prompt = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_MARK_FINISHED_PROMPT), "");
     if (!prompt) {
       LOG_ERR("XTR", "OOM: completion prompt");
-      onGoHome();
+      deliverCompletionHandoff(handoff);
       return;
     }
-    startActivityForResult(std::move(prompt), [this](const ActivityResult& result) {
+    startActivityForResult(std::move(prompt), [this, handoff](const ActivityResult& result) {
       if (result.isCancelled) {
         stats.completionPromptDismissedAtHundred = true;
         if (xtc) stats.save(xtc->getCachePath());
-        onGoHome();
+        deliverCompletionHandoff(handoff);
         return;
       }
       setBookCompleted(true);
@@ -259,22 +259,24 @@ void XtcReaderActivity::goHomeOrShowCompletionAchievement() {
       // record past the final page like the crossing does; loadProgress
       // clamps it to the last page on reopen.
       if (xtc) saveProgress(xtc->getPageCount());
-      goHomeOrShowCompletionAchievement();
+      goHomeOrShowCompletionAchievement(handoff);
     });
     return;
   }
 
+  // Reread case (ADR-10): a completion that is not new this session skips the
+  // achievement screen and delivers the EOB pick directly.
   if (!stats.isCompleted || !stats.completionAchievementPending || !xtc) {
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
 
   auto achievement = makeUniqueNoThrow<BookStatsActivity>(renderer, mappedInput, xtc->getTitle(), xtc->getAuthor(),
                                                           achievementStatsPreview(), "", globalStats,
-                                                          BookStatsActivity::InitialPage::Achievement);
+                                                          BookStatsActivity::InitialPage::Achievement, handoff);
   if (!achievement) {
     LOG_ERR("XTR", "OOM: completion achievement screen");
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
   stats.completionAchievementPending = false;
@@ -314,12 +316,14 @@ void XtcReaderActivity::setBookCompleted(bool completed) {
   syncFinishedBookIndex();
 }
 
-void XtcReaderActivity::onGoHomeRequested() {
+void XtcReaderActivity::onGoHomeRequested() { onCompletionExitRequested(CompletionHandoff{}); }
+
+void XtcReaderActivity::onCompletionExitRequested(const CompletionHandoff& handoff) {
   if (!xtc || !SETTINGS.shouldTrackReadingStats()) {
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
-  goHomeOrShowCompletionAchievement();
+  goHomeOrShowCompletionAchievement(handoff);
 }
 
 float XtcReaderActivity::getCurrentBookProgressPercent() const {

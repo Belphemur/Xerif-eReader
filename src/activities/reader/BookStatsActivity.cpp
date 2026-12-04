@@ -4,6 +4,8 @@
 #include <I18n.h>
 #include <Logging.h>
 
+#include <utility>
+
 #include "BookStatsView.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
@@ -12,13 +14,14 @@
 BookStatsActivity::BookStatsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string title,
                                      std::string author, const BookReadingStats& initialStats,
                                      std::string initialBookCachePath, const GlobalReadingStats& initialGlobalStats,
-                                     const InitialPage initialPage)
+                                     const InitialPage initialPage, const CompletionHandoff& completionHandoff)
     : Activity("BookStats", renderer, mappedInput),
       bookTitle(std::move(title)),
       bookAuthor(std::move(author)),
       bookCachePath(std::move(initialBookCachePath)),
       stats(initialStats),
       globalStats(initialGlobalStats),
+      handoff(completionHandoff),
       page(initialPage == InitialPage::Achievement ? Page::Achievement : Page::Summary) {}
 
 void BookStatsActivity::onEnter() {
@@ -261,6 +264,28 @@ void BookStatsActivity::saveStats() {
   didChangeStats = false;
 }
 
+void BookStatsActivity::deliverHandoff() {
+  CompletionHandoff target;
+  std::swap(target, handoff);  // consume once without copying the path again
+  switch (target.target) {
+    case CompletionHandoff::Target::OpenBook:
+      onSelectBook(target.bookPath);
+      return;
+    case CompletionHandoff::Target::Home:
+      onGoHome();
+      return;
+    case CompletionHandoff::Target::None:
+      // Not an EOB handoff: fall back to the historical achievement exit.
+      {
+        ActivityResult result;
+        result.isCancelled = true;
+        setResult(std::move(result));
+      }
+      finish();
+      return;
+  }
+}
+
 void BookStatsActivity::loop() {
   if (page == Page::EditDates) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
@@ -287,23 +312,40 @@ void BookStatsActivity::loop() {
     return;
   }
 
+  if (page == Page::Achievement) {
+    if (handoff.hasTarget()) {
+      // ADR-11: touch Continue sits at the bottom right; any physical key is
+      // the same exit. The handoff is carried by this surviving activity —
+      // never by the reader that replaceActivity() destroyed.
+      int touchX = 0;
+      int touchY = 0;
+      const auto button = BookStatsView::achievementContinueButtonRect(renderer, /*showButtonHints=*/true);
+      if (mappedInput.hasTouch() && mappedInput.wasScreenTapped(touchX, touchY) && button.contains(touchX, touchY)) {
+        deliverHandoff();
+        return;
+      }
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Down) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+      if (handoff.hasTarget()) {
+        deliverHandoff();
+      } else {
+        ActivityResult result;
+        result.isCancelled = true;
+        setResult(std::move(result));
+        finish();
+      }
+    }
+    return;
+  }
+
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     ActivityResult result;
     result.isCancelled = true;
     setResult(std::move(result));
     finish();
-    return;
-  }
-
-  if (page == Page::Achievement) {
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Down) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Right)) {
-      ActivityResult result;
-      result.isCancelled = true;
-      setResult(std::move(result));
-      finish();
-    }
     return;
   }
 
@@ -333,7 +375,8 @@ void BookStatsActivity::render(RenderLock&&) {
   }
   if (page == Page::Achievement) {
     BookStatsView::renderReadingAchievementPage(renderer, &mappedInput, bookTitle, bookAuthor, stats, globalStats,
-                                                /*showButtonHints=*/true);
+                                                /*showButtonHints=*/true,
+                                                /*hasHandoff=*/handoff.hasTarget());
     renderer.displayBuffer();
     return;
   }

@@ -718,7 +718,7 @@ void EpubReaderActivity::maybePromptFinishReading() {
   const int spineCount = epub->getSpineItemsCount();
   const bool hasChapters = spineCount >= 2;
   const finish_prompt::Input input{.progressPercent = bookProgressPercent,
-                                   .settingEnabled = SETTINGS.finishReadingPrompt,
+                                   .settingEnabled = SETTINGS.finishReadingPrompt != 0,
                                    .bookCompleted = stats.isCompleted,
                                    .hasChapterMetadata = hasChapters,
                                    .enteredLastTwoChapters = hasChapters && currentSpineIndex >= spineCount - 2,
@@ -761,7 +761,7 @@ void EpubReaderActivity::maybePromptFinishReading() {
 #endif
 }
 
-void EpubReaderActivity::goHomeOrShowCompletionAchievement() {
+void EpubReaderActivity::goHomeOrShowCompletionAchievement(const CompletionHandoff& handoff) {
   const int spineCount = epub ? epub->getSpineItemsCount() : 0;
   const bool atEndOfBook = epub && spineCount > 0 && currentSpineIndex >= spineCount;
   const bool onFinalPage = epub && section && spineCount > 0 && currentSpineIndex == spineCount - 1 &&
@@ -780,27 +780,29 @@ void EpubReaderActivity::goHomeOrShowCompletionAchievement() {
       LOG_ERR("ERS", "OOM: completion prompt");
       // Without a prompt the reader asked to leave, not to complete: do not
       // silently record completion state they never confirmed.
-      onGoHome();
+      deliverCompletionHandoff(handoff);
       return;
     }
-    startActivityForResult(std::move(prompt), [this](const ActivityResult& result) {
+    startActivityForResult(std::move(prompt), [this, handoff](const ActivityResult& result) {
       if (result.isCancelled) {
         stats.completionPromptDismissedAtHundred = true;
         if (epub) stats.save(epub->getCachePath());
-        onGoHome();
+        deliverCompletionHandoff(handoff);
         return;
       }
       setBookCompleted(true);
       // Completed from the prompt: no page-turn crossing ran, so persist the
       // terminal record here or the pre-jump position survives on disk.
       if (!saveFinishedProgress()) LOG_ERR("ERS", "Failed to save finished-book progress");
-      goHomeOrShowCompletionAchievement();
+      goHomeOrShowCompletionAchievement(handoff);
     });
     return;
   }
 
+  // Reread case (ADR-10): a completion that is not new this session never
+  // shows the achievement screen — the EOB pick goes straight to its target.
   if (!stats.isCompleted || !stats.completionAchievementPending || !epub) {
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
 
@@ -814,12 +816,12 @@ void EpubReaderActivity::goHomeOrShowCompletionAchievement() {
             : achievementGlobalStats.totalReadingSeconds + pendingReadingSeconds;
   }
 
-  auto achievement =
-      makeUniqueNoThrow<BookStatsActivity>(renderer, mappedInput, epub->getTitle(), epub->getAuthor(), achievementStats,
-                                           "", achievementGlobalStats, BookStatsActivity::InitialPage::Achievement);
+  auto achievement = makeUniqueNoThrow<BookStatsActivity>(renderer, mappedInput, epub->getTitle(), epub->getAuthor(),
+                                                          achievementStats, "", achievementGlobalStats,
+                                                          BookStatsActivity::InitialPage::Achievement, handoff);
   if (!achievement) {
     LOG_ERR("ERS", "OOM: completion achievement screen");
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
   stats.completionAchievementPending = false;
@@ -827,13 +829,15 @@ void EpubReaderActivity::goHomeOrShowCompletionAchievement() {
   activityManager.replaceActivity(std::move(achievement));
 }
 
-void EpubReaderActivity::onGoHomeRequested() {
+void EpubReaderActivity::onGoHomeRequested() { onCompletionExitRequested(CompletionHandoff{}); }
+
+void EpubReaderActivity::onCompletionExitRequested(const CompletionHandoff& handoff) {
   if (!epub || !SETTINGS.shouldTrackReadingStats()) {
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
   recordCurrentPageReadingTime();
-  goHomeOrShowCompletionAchievement();
+  goHomeOrShowCompletionAchievement(handoff);
 }
 
 void EpubReaderActivity::setBookCompleted(bool completed) {

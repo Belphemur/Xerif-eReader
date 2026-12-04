@@ -1179,10 +1179,20 @@ void renderEditBookDatesPage(GfxRenderer& renderer, const MappedInputManager* ma
   }
 }
 
+AchievementContinueButton achievementContinueButtonRect(const GfxRenderer& renderer, const bool showButtonHints) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int hintTop =
+      renderer.getScreenHeight() - (showButtonHints ? metrics.buttonHintsHeight : metrics.contentSidePadding);
+  const int height = renderer.getLineHeight(UI_10_FONT_ID) + metrics.optionPopupSelectionVPadding * 2;
+  const int width = renderer.getTextWidth(UI_10_FONT_ID, tr(STR_CONTINUE)) + metrics.contentSidePadding * 2;
+  return AchievementContinueButton{renderer.getScreenWidth() - metrics.contentSidePadding - width, hintTop - height - 6,
+                                   width, height};
+}
+
 void renderReadingAchievementPage(GfxRenderer& renderer, const MappedInputManager* mappedInput,
                                   const std::string& bookTitle, const std::string& bookAuthor,
                                   const BookReadingStats& stats, const GlobalReadingStats& globalStats,
-                                  const bool showButtonHints) {
+                                  const bool showButtonHints, const bool hasHandoff) {
   renderer.clearScreen();
 
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -1290,8 +1300,25 @@ void renderReadingAchievementPage(GfxRenderer& renderer, const MappedInputManage
                  tr(STR_STATS_TOTAL_READING_TIME_LBL));
   }
 
+  if (hasHandoff && mappedInput && mappedInput->hasTouch()) {
+    // ADR-11: touch-only Continue pill at the bottom right. It sits over the
+    // full-width total-reading card but clear of its centred value text.
+    const auto button = achievementContinueButtonRect(renderer, showButtonHints);
+    if (button.width > 0 && button.height > 0) {
+      const char* label = tr(STR_CONTINUE);
+      const int textWidth = renderer.getTextWidth(UI_10_FONT_ID, label);
+      const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+      renderer.drawRoundedRect(button.x, button.y, button.width, button.height, 2, 6, true);
+      renderer.drawText(UI_10_FONT_ID, button.x + (button.width - textWidth) / 2,
+                        button.y + (button.height - lineHeight) / 2, label);
+    }
+  }
+
   if (showButtonHints && mappedInput) {
-    const auto labels = mappedInput->mapLabels(tr(STR_HOME), tr(STR_HOME), "", tr(STR_HOME));
+    // ADR-11: handoff instances exit with Continue on any button; stats-menu
+    // instances keep the historical Home hints and result contract.
+    const char* exitLabel = hasHandoff ? tr(STR_CONTINUE) : tr(STR_HOME);
+    const auto labels = mappedInput->mapLabels(exitLabel, exitLabel, "", exitLabel);
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
 }
