@@ -28,28 +28,28 @@
       "automerge": true
     }
   ],
-  "regexManagers": [
+  "customManagers": [
     {
-      "fileMatch": ["^platformio.ini$"],
-      "matchStrings": [
-        "platform-espressif32/releases/download/(?<currentValue>[0-9.]+)/platform-espressif32\\.zip"
-      ],
+      "customType": "regex",
+      "managerFilePatterns": ["/^platformio.ini$/"],
+      "matchStrings": ["platform-espressif32/releases/download/(?<currentValue>[0-9.]+)/platform-espressif32\\.zip"],
       "datasourceTemplate": "github-tags",
       "packageNameTemplate": "pioarduino/platform-espressif32",
       "versioningTemplate": "semver"
     },
     {
-      "fileMatch": ["^platformio.ini$"],
-      "matchStrings": [
-        "(?<depName>[A-Za-z0-9_.\\-]+/[A-Za-z0-9_.\\-]+) @ (?<currentValue>[0-9][0-9A-Za-z.\\-]+)"
-      ],
+      "customType": "regex",
+      "managerFilePatterns": ["/^platformio.ini$/"],
+      "matchStrings": ["(?<depName>[A-Za-z0-9_.\\-]+/[A-Za-z0-9_.\\-]+) @ (?<currentValue>[0-9][0-9A-Za-z.\\-]+)"],
       "datasourceTemplate": "github-tags",
       "packageNameTemplate": "{{depName}}",
       "versioningTemplate": "semver"
     }
   ],
   "pip_requirements": {
-    "fileMatch": ["(^|/)requirements\\.txt$"]
+    "managerFilePatterns": [
+      "/(^|/)requirements\\.txt$/"
+    ]
   },
   "git-submodules": {
     "enabled": true
