@@ -222,4 +222,132 @@ activity/threshold helper, called from both — not two divergent copies.
   that setting is on, achievement screen shown once
   (`completionAchievementPending` cleared after display).
 - `pio run -e x4pro` clean; no untracked `platformio.local.ini`; `gh` resolves
-  against `Belphemur/Xerif-eReader`.
+  against `Belphemur/Xerif-eReader`.# Amendment 2 (2026-12-03): End-of-book finish-flow rework
+
+**Status:** Accepted — design agreed with the owner 2026-12-03; implementation
+delegated to pi. Owner answered four decision prompts (all timed out →
+recorded defaults applied, flagged to the owner in chat the same day).
+
+## Summary
+
+Reworks the end-of-book experience in three linked changes:
+
+1. The finish-reading prompt now fires at **5% left** and again on entering
+   the **last 2 chapters** (the 10% band is retired; the 1% band survives
+   only as the no-chapters fallback for the chapter trigger).
+2. The prompt's pills read **Continue / End** instead of "Yes, finished" /
+   "Keep reading" (long translations truncated on device).
+3. Picking a next book (or Home) on the **End-of-Book screen** now routes
+   through the **congratulations (achievement) screen** — the book is
+   reliably marked read with a visible confirmation — and the achievement
+   page gains a bottom-right **Continue** button that delivers the picked
+   target.
+
+```
+reading ──5% left──▶ [prompt: Continue / End]  ──End──▶ setBookCompleted(true)
+   │                        │ Continue                        │
+   │                 (dismissed, latched)             congrats screen
+   │                                                   │  Continue
+   └──enters last 2 chapters──▶ [prompt again]          ▼
+   (or 1% band when no chapters)              picked target (book or Home)
+```
+
+EOB screen pick (OpenBook / Home row) replaces the straight
+`goToReader()/onGoHome()` with: completion flow → congrats → Continue →
+picked target.
+
+## Decisions
+
+### ADR-7: Per-band latches replace the single dismissal latch
+
+`stats.finishPromptDismissed` (one bool, one dismissal silences the book —
+old ADR-2) becomes per-band latches. The 5% band and the late-band
+(chapter-boundary; 1% fallback) are independent: dismissing the 5% prompt
+does NOT silence the late prompt. Each band dismisses once per book until a
+completion-state change clears the latches (unchanged clear sites:
+`setBookCompleted()` in both readers, `BookStatsActivity::applyCompletedState()`,
+disk re-import in `EpubReaderActivity::applyBookStatsEditsFromDisk()`).
+
+**Storage**: extend `BookReadingStats` following the existing persisted-flag
+pattern. Migration: an on-disk record with the legacy single latch set maps
+to BOTH bands latched (a reader who said "keep reading" before this change
+does not suddenly get re-prompted). Binary-format change follows
+`.agents/rules/generated-files-cache.md` versioning rules.
+
+### ADR-8: Bands — 5% left, then the last-2-chapters boundary
+
+`finish_prompt::evaluate()` loses the 10% band:
+
+- `Fire5` — >= 95% read, below the 99.5% completion boundary (unchanged rule).
+- `FireLate` — NEW: the reader has entered the last 2 chapters (second-to-last
+  onward). Detection is reader-owned:
+  - EPUB: `currentSpineIndex` within the last 2 spine items;
+  - XTC: `currentPage` within the last 2 entries of `xtc->getChapters()`;
+  - no chapter metadata → the chapter trigger falls back to the legacy
+    `Fire1` band (>= 99% read, below 99.5%).
+- The evaluation discipline of ADR-5 is unchanged: settled frame only, forward
+  progress only, all existing guards (overlay None, not mid-build, not
+  at/past final section, not `endOfBookMenuActive()`, page-unchanged perf
+  guard). `evaluate()` stays pure and host-testable; the chapter-boundary
+  bit is a caller-supplied input (reader computes it from its own model).
+
+Supersession note: old ADR-2's "no further threshold prompts after a
+dismissal" is superseded by ADR-7 for bands after the dismissed one. The
+"dismissal is per book, cleared on completion-state change" storage rule is
+retained per-band.
+
+### ADR-9: Prompt copy — Continue / End
+
+Touch pills: **Continue** (dismiss; per-band latch) / **End** (confirm →
+exactly the existing completion path: `setBookCompleted(true)` +
+terminal-progress persist + `goHomeOrShowCompletionAchievement()`; ADR-1
+still binding — no new congrats screen, no duplicated side effects).
+
+Button boards: hint lines read "Front: Continue" / "Side: Continue"; every
+physical key still answers Continue; **End remains touch-only** so no
+habitual key press can complete a book (ADR-4 safety contract unchanged).
+
+New I18n keys `STR_CONTINUE`, `STR_END` (english.yaml + `scripts/gen_i18n.py`
+regeneration; generated files never hand-edited). `STR_YES_FINISHED` /
+`STR_KEEP_READING` are deleted from the sources IF nothing else references
+them after the rework (grep first), then all languages regenerate.
+
+### ADR-10: End-of-Book pick routes through the achievement screen (mark-as-read guarantee)
+
+When the user picks a next book (OpenBook) or Home (GoHome) from the
+End-of-Book screen, the finished book first goes through
+`goHomeOrShowCompletionAchievement()` — the same completion path as today —
+with the picked target carried as a pending handoff:
+
+- Order: EOB screen → pick → congrats screen (when new completion) →
+  Continue → open the picked book (via `activityManager.goToReader(path)`)
+  or go home.
+- The congrats screen replaces the reader in the activity stack, so the
+  handoff target is carried at `BookStatsActivity` construction and executed
+  by the surviving component through ActivityManager; the destroyed reader
+  is never referenced after `replaceActivity`.
+- **Reread case** (owner default, 2026-12-03): when the completion is NOT
+  new this session (the achievement would not show under today's
+  `completionAchievementPending` rule), the congrats screen is skipped and
+  the pick routes directly to the target.
+
+### ADR-11: Achievement screen gains a Continue button
+
+The Achievement page (`renderReadingAchievementPage`) renders a **Continue**
+button at the bottom right. Touch: tapping Continue exits the page and
+delivers the handoff target. Button boards: any key exits (existing
+behavior); button hints follow the cleaner of (Home, Continue) — the
+implementer picks one and records it. Instances launched from the stats
+menus (Summary page, no handoff) keep today's behavior: any key exits, no
+Continue button.
+
+## Verification
+
+- Host tests: `FinishReadingPromptPolicyTest` rewritten for the new bands +
+  per-band latches; keep the 99.5% completion-boundary and setting-gate pins;
+  add chapter-boundary and fallback cases.
+- Device soak (owner): page into 5% → prompt; Continue → later prompt at
+  last-2-chapters; End → congrats; EOB pick → congrats once (reread: no
+  congrats); Continue on congrats opens the pick / home.
+- `pio run -e x4pro` clean; full host ctest green; PR against
+  Belphemur/Xerif-eReader develop.
