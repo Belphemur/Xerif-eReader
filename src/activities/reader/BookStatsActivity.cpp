@@ -360,13 +360,15 @@ void BookStatsActivity::loop() {
         return;
       }
     }
-    // ADR-11: any physical key exits with the same handoff.
+    // ADR-11: any physical key exits with the same handoff. Stats-menu
+    // instances keep their existing key set: Up/Left are handoff exits only.
+    const bool handoffExit = handoff.hasTarget();
     if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
         mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Up) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Left) ||
         mappedInput.wasReleased(MappedInputManager::Button::Down) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+        mappedInput.wasReleased(MappedInputManager::Button::Right) ||
+        (handoffExit && (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+                         mappedInput.wasReleased(MappedInputManager::Button::Left)))) {
       if (handoff.hasTarget()) {
         deliverHandoff();
       } else {
