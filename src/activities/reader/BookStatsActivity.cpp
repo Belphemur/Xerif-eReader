@@ -91,10 +91,11 @@ void BookStatsActivity::applyCompletedState(const bool completed) {
   } else {
     stats.lastBookProgressPercent = UNKNOWN_BOOK_PROGRESS_PERCENT;
   }
-  // ADR-2: the finish-reading latch clears on every completion-state change
+  // ADR-7: both finish-reading latches clear on every completion-state change
   // (same rule as the readers' setBookCompleted) — a book un-finished from the
-  // stats screen must become finish-prompt-eligible again.
-  stats.finishPromptDismissed = false;
+  // stats screen must become finish-prompt-eligible in both bands again.
+  stats.finishPromptDismissedFive = false;
+  stats.finishPromptDismissedLate = false;
   if (completed) {
     globalStats.completedBooks++;
     if (!stats.finishedDateManual && !stats.finishedDate.isValid()) {
@@ -243,10 +244,11 @@ void BookStatsActivity::saveStats() {
   // Persist the pinned 100% from applyCompletedState(true) so completed-from-
   // stats books display 100% everywhere, not a stale partial percent.
   diskStats.lastBookProgressPercent = stats.lastBookProgressPercent;
-  // Persist the latch alongside the completion fields it is cleared/reset with
-  // in applyCompletedState(), so an edited book does not keep a stale on-disk
-  // latch from before the completion change.
-  diskStats.finishPromptDismissed = stats.finishPromptDismissed;
+  // Persist the latches alongside the completion fields they are cleared with
+  // in applyCompletedState(), so an edited book does not keep stale on-disk
+  // latches from before the completion change.
+  diskStats.finishPromptDismissedFive = stats.finishPromptDismissedFive;
+  diskStats.finishPromptDismissedLate = stats.finishPromptDismissedLate;
   diskStats.startDate = stats.startDate;
   diskStats.finishedDate = stats.finishedDate;
   diskStats.startDateManual = stats.startDateManual;

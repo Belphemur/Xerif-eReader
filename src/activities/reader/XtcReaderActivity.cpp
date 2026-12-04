@@ -25,6 +25,35 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 
+#ifdef READING_STATS_ENABLED
+namespace {
+// ADR-8: XTC owns chapter geometry. A single-chapter (or chapter-less) book has
+// no second-to-last chapter, so the policy falls back to its 1% band.
+struct ChapterBoundary {
+  bool hasMetadata = false;
+  bool enteredLastTwo = false;
+};
+
+ChapterBoundary xtcChapterBoundary(Xtc& xtc, const uint32_t currentPage) {
+  if (!xtc.hasChapters()) return {};
+  const auto& chapters = xtc.getChapters();
+  if (chapters.size() < 2) return {};
+
+  size_t index = chapters.size();
+  for (size_t i = 0; i < chapters.size(); ++i) {
+    const auto& chapter = chapters[i];
+    if (chapter.endPage >= chapter.startPage && currentPage >= chapter.startPage && currentPage <= chapter.endPage) {
+      index = i;
+      break;
+    }
+  }
+  // Trailing pages after the last declared chapter still belong to it.
+  if (index == chapters.size() && currentPage >= chapters.back().startPage) index = chapters.size() - 1;
+  return {true, index + 2 >= chapters.size()};
+}
+}  // namespace
+#endif
+
 bool XtcReaderActivity::loadBook() {
   auto loadedXtc = makeUniqueNoThrow<Xtc>(bookPath, "/.crosspoint");
   if (!loadedXtc) {
@@ -74,8 +103,9 @@ void XtcReaderActivity::maybePromptFinishReading() {
   // ADR-3: the toggle gates only the new threshold modals (the existing 100%
   // prompt and the End-of-Book screen are untouched).
   if (!SETTINGS.finishReadingPrompt) return;
-  if (stats.isCompleted) return;            // ADR-5: !stats.isCompleted
-  if (stats.finishPromptDismissed) return;  // ADR-2: permanent per-book latch
+  if (stats.isCompleted) return;  // ADR-5: !stats.isCompleted
+  // ADR-8: latches are per band; both set means this book can never prompt again.
+  if (stats.finishPromptDismissedFive && stats.finishPromptDismissedLate) return;
   // Settled frame only: never at/past the final section boundary (the existing
   // end-of-book flow owns completion there).
   if (isAtEndOfBook()) return;
@@ -108,26 +138,37 @@ void XtcReaderActivity::maybePromptFinishReading() {
   }
   lastPromptProgress = progress;
 
-  // Unrounded progress: the policy's own boundaries (90/95/99/99.5) work on
-  // the real percentage, not the display-rounded integer.
-  const auto decision = finish_prompt::evaluate(progress, true, stats.isCompleted, stats.finishPromptDismissed);
-  if (decision != finish_prompt::Decision::Fire10 && decision != finish_prompt::Decision::Fire5 &&
-      decision != finish_prompt::Decision::Fire1) {
+  // Unrounded progress: the policy's own boundaries (95/99/99.5) work on the
+  // real percentage, not the display-rounded integer. The chapter boundary is
+  // reader-owned; the pure policy only consumes the resulting verdict.
+  const ChapterBoundary boundary = xtcChapterBoundary(*xtc, currentPage);
+  const finish_prompt::Input input{.progressPercent = progress,
+                                   .settingEnabled = SETTINGS.finishReadingPrompt,
+                                   .bookCompleted = stats.isCompleted,
+                                   .hasChapterMetadata = boundary.hasMetadata,
+                                   .enteredLastTwoChapters = boundary.enteredLastTwo,
+                                   .dismissed = {stats.finishPromptDismissedFive, stats.finishPromptDismissedLate}};
+  const auto decision = finish_prompt::evaluate(input);
+  if (decision != finish_prompt::Decision::Fire5 && decision != finish_prompt::Decision::FireLate) {
     return;
   }
-  const uint8_t remaining =
-      decision == finish_prompt::Decision::Fire1 ? 1 : (decision == finish_prompt::Decision::Fire5 ? 5 : 10);
+  const uint8_t remaining = decision == finish_prompt::Decision::Fire5
+                                ? 5
+                                : static_cast<uint8_t>(std::clamp(100.0f - progress, 0.0f, 100.0f) + 0.5f);
+  const bool lateBand = decision == finish_prompt::Decision::FireLate;
   auto prompt = makeUniqueNoThrow<FinishReadingPromptActivity>(renderer, mappedInput, remaining);
   if (!prompt) {
     LOG_ERR("XTR", "OOM: finish-reading prompt");
     return;
   }
-  startActivityForResult(std::move(prompt), [this](const ActivityResult& result) {
+  startActivityForResult(std::move(prompt), [this, lateBand](const ActivityResult& result) {
     if (result.isCancelled) {
-      // ADR-2: one dismissal silences the book permanently — no later
-      // thresholds fire either. The latch clears only on a completion-state
-      // change (setBookCompleted).
-      stats.finishPromptDismissed = true;
+      // ADR-7: latch only the band that fired; the other band stays eligible.
+      if (lateBand) {
+        stats.finishPromptDismissedLate = true;
+      } else {
+        stats.finishPromptDismissedFive = true;
+      }
       if (xtc) stats.save(xtc->getCachePath());
       requestUpdate();
       return;
@@ -253,9 +294,10 @@ void XtcReaderActivity::setBookCompleted(bool completed) {
   // A completed book is done: pin the percent so onExit()'s recomputation
   // skip (and the home screen) never report a partial pre-confirmation value.
   if (completed) stats.lastBookProgressPercent = 100;
-  // ADR-2: the finish-reading latch clears only on a completion-state change
+  // ADR-7: both finish-reading latches clear only on a completion-state change
   // — never on a forward page turn (unlike completionPromptDismissedAtHundred).
-  stats.finishPromptDismissed = false;
+  stats.finishPromptDismissedFive = false;
+  stats.finishPromptDismissedLate = false;
   if (completed && !stats.finishedDateManual && !stats.finishedDate.isValid()) {
     ReadingStatsDateTime now;
     if (getCurrentLocalReadingStatsDateTime(now)) stats.finishedDate = now.date;
