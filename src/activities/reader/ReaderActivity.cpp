@@ -119,6 +119,18 @@ void ReaderActivity::rememberBookOnceRendered() {
 
 void ReaderActivity::onGoHomeRequested() { onGoHome(); }
 
+void ReaderActivity::deliverCompletionHandoff(const CompletionHandoff& handoff) {
+  switch (handoff.target) {
+    case CompletionHandoff::Target::OpenBook:
+      onSelectBook(handoff.bookPath);
+      return;
+    case CompletionHandoff::Target::Home:
+    case CompletionHandoff::Target::None:
+      onGoHome();
+      return;
+  }
+}
+
 void ReaderActivity::onExit() {
   Activity::onExit();
 
@@ -241,10 +253,11 @@ bool ReaderActivity::handleEndOfBookMenu(const bool suppressConfirmRelease) {
   std::string openPath;
   switch (endOfBookOptions->handleMenuInput(mappedInput, &openPath)) {
     case EndOfBookOptions::Action::OpenBook:
-      activityManager.goToReader(openPath);
+      // ADR-10: completion first; the achievement screen owns the picked book.
+      onCompletionExitRequested(CompletionHandoff::openBook(openPath));
       return true;
     case EndOfBookOptions::Action::GoHome:
-      onGoHomeRequested();
+      onCompletionExitRequested(CompletionHandoff::home());
       return true;
     case EndOfBookOptions::Action::LastPage:
       onReturnFromEndOfBook();

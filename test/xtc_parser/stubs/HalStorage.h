@@ -11,6 +11,8 @@ class HalFile {
   friend class HalStorage;
 
  public:
+  static inline size_t readCalls = 0;
+
   uint64_t fileSize64() const { return data ? data->size() : 0; }
   bool seek(uint64_t offset) { return seek64(offset); }
   bool seek64(uint64_t offset) {
@@ -19,6 +21,7 @@ class HalFile {
     return true;
   }
   size_t read(void* dst, size_t len) {
+    ++readCalls;
     if (!data) return 0;
     const size_t remaining = data->size() - pos;
     const size_t count = len < remaining ? len : remaining;
@@ -40,6 +43,8 @@ class HalFile {
 
 class HalStorage {
  public:
+  size_t openCalls = 0;
+
   static HalStorage& getInstance() {
     static HalStorage instance;
     return instance;
@@ -47,6 +52,7 @@ class HalStorage {
 
   bool openFileForRead(const char*, const std::string& path, HalFile& file) {
     if (path != filePath) return false;
+    ++openCalls;
     file.data = &fileData;
     file.pos = 0;
     return true;

@@ -579,7 +579,8 @@ void EpubReaderActivity::applyBookStatsEditsFromDisk() {
   // (BookStatsActivity::applyCompletedState); import it so the reader's
   // in-memory gate matches the record instead of staying latched from before
   // the screen ran.
-  stats.finishPromptDismissed = diskStats.finishPromptDismissed;
+  stats.finishPromptDismissedFive = diskStats.finishPromptDismissedFive;
+  stats.finishPromptDismissedLate = diskStats.finishPromptDismissedLate;
   stats.startDate = diskStats.startDate;
   stats.finishedDate = diskStats.finishedDate;
 
@@ -648,8 +649,9 @@ void EpubReaderActivity::maybePromptFinishReading() {
   // ADR-3: the toggle gates only the new threshold modals (the existing 100%
   // prompt and the End-of-Book screen are untouched).
   if (!SETTINGS.finishReadingPrompt) return;
-  if (stats.isCompleted) return;            // ADR-5: !stats.isCompleted
-  if (stats.finishPromptDismissed) return;  // ADR-2: permanent per-book latch
+  if (stats.isCompleted) return;  // ADR-5: !stats.isCompleted
+  // ADR-8: latches are per band; both set means this book can never prompt again.
+  if (stats.finishPromptDismissedFive && stats.finishPromptDismissedLate) return;
   // Settled frame only: no overlay/other modal, no end-of-book menu, no
   // mid-build section, and never at/past the final section boundary (the
   // existing end-of-book flow owns completion there).
@@ -709,27 +711,42 @@ void EpubReaderActivity::maybePromptFinishReading() {
   }
   lastPromptProgress = bookProgressPercent;
 
-  // Unrounded progress: the policy's own boundaries (90/95/99/99.5) work on
-  // the real percentage, not the display-rounded integer.
-  const auto decision =
-      finish_prompt::evaluate(bookProgressPercent, true, stats.isCompleted, stats.finishPromptDismissed);
-  if (decision != finish_prompt::Decision::Fire10 && decision != finish_prompt::Decision::Fire5 &&
-      decision != finish_prompt::Decision::Fire1) {
+  // Unrounded progress: the policy's own boundaries (95/99/99.5) work on the
+  // real percentage, not the display-rounded integer. Chapter detection stays
+  // reader-owned: EPUB knows its spine, so entering the second-to-last item
+  // (or beyond, before the final-section guard) arms the late band.
+  const int spineCount = epub->getSpineItemsCount();
+  const bool hasChapters = finish_prompt::hasUsableChapterBoundary(spineCount);
+  const finish_prompt::Input input{.progressPercent = bookProgressPercent,
+                                   .settingEnabled = SETTINGS.finishReadingPrompt != 0,
+                                   .bookCompleted = stats.isCompleted,
+                                   .hasChapterMetadata = hasChapters,
+                                   .enteredLastTwoChapters = hasChapters && currentSpineIndex >= spineCount - 2,
+                                   .dismissed = {stats.finishPromptDismissedFive, stats.finishPromptDismissedLate}};
+  const auto decision = finish_prompt::evaluate(input);
+  if (decision != finish_prompt::Decision::Fire5 && decision != finish_prompt::Decision::FireLate) {
     return;
   }
-  const uint8_t remaining =
-      decision == finish_prompt::Decision::Fire1 ? 1 : (decision == finish_prompt::Decision::Fire5 ? 5 : 10);
+  // Fire5's hero is the band value; the chapter band shows the real remaining
+  // percentage (1% on the no-chapters fallback).
+  const uint8_t remaining = decision == finish_prompt::Decision::Fire5
+                                ? 5
+                                : static_cast<uint8_t>(std::clamp(100.0f - bookProgressPercent, 0.0f, 100.0f) + 0.5f);
+  const bool lateBand = decision == finish_prompt::Decision::FireLate;
   auto prompt = makeUniqueNoThrow<FinishReadingPromptActivity>(renderer, mappedInput, remaining);
   if (!prompt) {
     LOG_ERR("ERS", "OOM: finish-reading prompt");
     return;
   }
-  startActivityForResult(std::move(prompt), [this](const ActivityResult& result) {
+  startActivityForResult(std::move(prompt), [this, lateBand](const ActivityResult& result) {
     if (result.isCancelled) {
-      // ADR-2: one dismissal silences the book permanently — no later
-      // thresholds fire either. The latch clears only on a completion-state
-      // change (setBookCompleted).
-      stats.finishPromptDismissed = true;
+      // ADR-7: latch only the band that fired; the other band stays eligible.
+      // Both clear on a completion-state change (setBookCompleted).
+      if (lateBand) {
+        stats.finishPromptDismissedLate = true;
+      } else {
+        stats.finishPromptDismissedFive = true;
+      }
       if (epub) stats.save(epub->getCachePath());
       requestUpdate();
       return;
@@ -744,7 +761,7 @@ void EpubReaderActivity::maybePromptFinishReading() {
 #endif
 }
 
-void EpubReaderActivity::goHomeOrShowCompletionAchievement() {
+void EpubReaderActivity::goHomeOrShowCompletionAchievement(const CompletionHandoff& handoff) {
   const int spineCount = epub ? epub->getSpineItemsCount() : 0;
   const bool atEndOfBook = epub && spineCount > 0 && currentSpineIndex >= spineCount;
   const bool onFinalPage = epub && section && spineCount > 0 && currentSpineIndex == spineCount - 1 &&
@@ -763,27 +780,29 @@ void EpubReaderActivity::goHomeOrShowCompletionAchievement() {
       LOG_ERR("ERS", "OOM: completion prompt");
       // Without a prompt the reader asked to leave, not to complete: do not
       // silently record completion state they never confirmed.
-      onGoHome();
+      deliverCompletionHandoff(handoff);
       return;
     }
-    startActivityForResult(std::move(prompt), [this](const ActivityResult& result) {
+    startActivityForResult(std::move(prompt), [this, handoff](const ActivityResult& result) {
       if (result.isCancelled) {
         stats.completionPromptDismissedAtHundred = true;
         if (epub) stats.save(epub->getCachePath());
-        onGoHome();
+        deliverCompletionHandoff(handoff);
         return;
       }
       setBookCompleted(true);
       // Completed from the prompt: no page-turn crossing ran, so persist the
       // terminal record here or the pre-jump position survives on disk.
       if (!saveFinishedProgress()) LOG_ERR("ERS", "Failed to save finished-book progress");
-      goHomeOrShowCompletionAchievement();
+      goHomeOrShowCompletionAchievement(handoff);
     });
     return;
   }
 
+  // Reread case (ADR-10): a completion that is not new this session never
+  // shows the achievement screen — the EOB pick goes straight to its target.
   if (!stats.isCompleted || !stats.completionAchievementPending || !epub) {
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
 
@@ -797,12 +816,12 @@ void EpubReaderActivity::goHomeOrShowCompletionAchievement() {
             : achievementGlobalStats.totalReadingSeconds + pendingReadingSeconds;
   }
 
-  auto achievement =
-      makeUniqueNoThrow<BookStatsActivity>(renderer, mappedInput, epub->getTitle(), epub->getAuthor(), achievementStats,
-                                           "", achievementGlobalStats, BookStatsActivity::InitialPage::Achievement);
+  auto achievement = makeUniqueNoThrow<BookStatsActivity>(renderer, mappedInput, epub->getTitle(), epub->getAuthor(),
+                                                          achievementStats, "", achievementGlobalStats,
+                                                          BookStatsActivity::InitialPage::Achievement, handoff);
   if (!achievement) {
     LOG_ERR("ERS", "OOM: completion achievement screen");
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
   stats.completionAchievementPending = false;
@@ -810,13 +829,15 @@ void EpubReaderActivity::goHomeOrShowCompletionAchievement() {
   activityManager.replaceActivity(std::move(achievement));
 }
 
-void EpubReaderActivity::onGoHomeRequested() {
+void EpubReaderActivity::onGoHomeRequested() { onCompletionExitRequested(CompletionHandoff{}); }
+
+void EpubReaderActivity::onCompletionExitRequested(const CompletionHandoff& handoff) {
   if (!epub || !SETTINGS.shouldTrackReadingStats()) {
-    onGoHome();
+    deliverCompletionHandoff(handoff);
     return;
   }
   recordCurrentPageReadingTime();
-  goHomeOrShowCompletionAchievement();
+  goHomeOrShowCompletionAchievement(handoff);
 }
 
 void EpubReaderActivity::setBookCompleted(bool completed) {
@@ -828,9 +849,10 @@ void EpubReaderActivity::setBookCompleted(bool completed) {
   completedThisSession = completed;
   stats.completionAchievementPending = completed;
   stats.completionPromptDismissedAtHundred = false;
-  // ADR-2: the finish-reading latch clears only on a completion-state change
+  // ADR-7: both finish-reading latches clear only on a completion-state change
   // — never on a forward page turn (unlike completionPromptDismissedAtHundred).
-  stats.finishPromptDismissed = false;
+  stats.finishPromptDismissedFive = false;
+  stats.finishPromptDismissedLate = false;
   if (completed && !stats.finishedDateManual && !stats.finishedDate.isValid()) {
     ReadingStatsDateTime now;
     if (getCurrentLocalReadingStatsDateTime(now)) stats.finishedDate = now.date;

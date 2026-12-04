@@ -61,6 +61,10 @@ class Xtc {
   std::string getAuthor() const;
   bool hasChapters() const;
   const std::vector<xtc::ChapterInfo>& getChapters();
+  // Bounded finish-prompt probe: true once the current page is in the last two
+  // chapters. Does not materialise chapter names or the full chapter table.
+  bool isInLastTwoChapters(uint32_t page);
+  bool hasLateChapterMetadata();
 
   // Cover image support (for sleep screen)
   std::string getCoverBmpPath() const;

@@ -3,22 +3,28 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
+
+#include <utility>
 
 #include "BookStatsView.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
+namespace fui = freeink::ui;
+
 BookStatsActivity::BookStatsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string title,
                                      std::string author, const BookReadingStats& initialStats,
                                      std::string initialBookCachePath, const GlobalReadingStats& initialGlobalStats,
-                                     const InitialPage initialPage)
+                                     const InitialPage initialPage, const CompletionHandoff& completionHandoff)
     : Activity("BookStats", renderer, mappedInput),
       bookTitle(std::move(title)),
       bookAuthor(std::move(author)),
       bookCachePath(std::move(initialBookCachePath)),
       stats(initialStats),
       globalStats(initialGlobalStats),
+      handoff(completionHandoff),
       page(initialPage == InitialPage::Achievement ? Page::Achievement : Page::Summary) {}
 
 void BookStatsActivity::onEnter() {
@@ -40,12 +46,23 @@ void BookStatsActivity::onEnter() {
   } else {
     titleX = -1;  // sentinel: render() falls back to tr(STR_READING_STATS) which is centered by the renderer
   }
+  if (page == Page::Achievement && handoff.hasTarget() && mappedInput.hasTouch()) {
+    achievementUi = makeUniqueNoThrow<UiAppHost>(renderer);
+    if (!achievementUi) {
+      LOG_ERR("BOOKSTATS", "OOM: achievement Continue control");
+    } else {
+      achievementUi->resetUi();
+      achievementUi->app.on(kContinueAction, &BookStatsActivity::onContinueEvent, this);
+      achievementUi->app.setScreen(&BookStatsActivity::achievementScreen, this);
+    }
+  }
   // First paint is ours to request (see GlobalStatsActivity::onEnter).
   requestUpdate();
 }
 
 void BookStatsActivity::onExit() {
   saveStats();
+  achievementUi.reset();
   renderer.setOrientation(previousOrientation);
   Activity::onExit();
 }
@@ -91,10 +108,11 @@ void BookStatsActivity::applyCompletedState(const bool completed) {
   } else {
     stats.lastBookProgressPercent = UNKNOWN_BOOK_PROGRESS_PERCENT;
   }
-  // ADR-2: the finish-reading latch clears on every completion-state change
+  // ADR-7: both finish-reading latches clear on every completion-state change
   // (same rule as the readers' setBookCompleted) — a book un-finished from the
-  // stats screen must become finish-prompt-eligible again.
-  stats.finishPromptDismissed = false;
+  // stats screen must become finish-prompt-eligible in both bands again.
+  stats.finishPromptDismissedFive = false;
+  stats.finishPromptDismissedLate = false;
   if (completed) {
     globalStats.completedBooks++;
     if (!stats.finishedDateManual && !stats.finishedDate.isValid()) {
@@ -243,10 +261,11 @@ void BookStatsActivity::saveStats() {
   // Persist the pinned 100% from applyCompletedState(true) so completed-from-
   // stats books display 100% everywhere, not a stale partial percent.
   diskStats.lastBookProgressPercent = stats.lastBookProgressPercent;
-  // Persist the latch alongside the completion fields it is cleared/reset with
-  // in applyCompletedState(), so an edited book does not keep a stale on-disk
-  // latch from before the completion change.
-  diskStats.finishPromptDismissed = stats.finishPromptDismissed;
+  // Persist the latches alongside the completion fields they are cleared with
+  // in applyCompletedState(), so an edited book does not keep stale on-disk
+  // latches from before the completion change.
+  diskStats.finishPromptDismissedFive = stats.finishPromptDismissedFive;
+  diskStats.finishPromptDismissedLate = stats.finishPromptDismissedLate;
   diskStats.startDate = stats.startDate;
   diskStats.finishedDate = stats.finishedDate;
   diskStats.startDateManual = stats.startDateManual;
@@ -257,6 +276,52 @@ void BookStatsActivity::saveStats() {
   diskGlobal.completedBooks = globalStats.completedBooks;
   diskGlobal.save();
   didChangeStats = false;
+}
+
+void BookStatsActivity::deliverHandoff() {
+  // Keep the handoff until replaceActivity() destroys this activity: an OOM in
+  // goToReader() leaves us on this screen and the user can tap Continue again.
+  switch (handoff.target) {
+    case CompletionHandoff::Target::OpenBook:
+      onSelectBook(handoff.bookPath);
+      return;
+    case CompletionHandoff::Target::Home:
+      onGoHome();
+      return;
+    case CompletionHandoff::Target::None:
+      // Not an EOB handoff: fall back to the historical achievement exit.
+      {
+        ActivityResult result;
+        result.isCancelled = true;
+        setResult(std::move(result));
+      }
+      finish();
+      return;
+  }
+}
+
+void BookStatsActivity::onContinueEvent(const fui::ActionEvent&, void* user) {
+  auto* self = static_cast<BookStatsActivity*>(user);
+  if (!self->achievementUi) return;
+  self->achievementUi->app.clearTapFlash();  // the tap leaves this screen
+  self->continueRequested = true;
+}
+
+void BookStatsActivity::achievementScreen(UiAppHost::UiScreen& screen, void* user) {
+  static_cast<BookStatsActivity*>(user)->buildAchievementScreen(screen);
+}
+
+void BookStatsActivity::buildAchievementScreen(UiAppHost::UiScreen& screen) {
+  const auto button = BookStatsView::achievementContinueButtonRect(renderer, /*showButtonHints=*/true);
+  fui::ButtonProps props;
+  props.label = I18N.get(StrId::STR_CONTINUE);
+  props.action = kContinueAction;
+  props.inputMask = fui::InputTouch;
+  props.text = screen.theme().bodyText;
+  fui::button(screen.frame(),
+              fui::Rect{static_cast<int16_t>(button.x), static_cast<int16_t>(button.y),
+                        static_cast<int16_t>(button.width), static_cast<int16_t>(button.height)},
+              props);
 }
 
 void BookStatsActivity::loop() {
@@ -285,23 +350,42 @@ void BookStatsActivity::loop() {
     return;
   }
 
+  if (page == Page::Achievement) {
+    if (achievementUi) {
+      const auto route = achievementUi->routeTouch(mappedInput);
+      if (route.routed && achievementUi->app.invalidated()) requestUpdate();
+      if (continueRequested) {
+        continueRequested = false;
+        deliverHandoff();
+        return;
+      }
+    }
+    // ADR-11: any physical key exits with the same handoff. Stats-menu
+    // instances keep their existing key set: Up/Left are handoff exits only.
+    const bool handoffExit = handoff.hasTarget();
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Down) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Right) ||
+        (handoffExit && (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+                         mappedInput.wasReleased(MappedInputManager::Button::Left)))) {
+      if (handoff.hasTarget()) {
+        deliverHandoff();
+      } else {
+        ActivityResult result;
+        result.isCancelled = true;
+        setResult(std::move(result));
+        finish();
+      }
+    }
+    return;
+  }
+
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     ActivityResult result;
     result.isCancelled = true;
     setResult(std::move(result));
     finish();
-    return;
-  }
-
-  if (page == Page::Achievement) {
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Down) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Right)) {
-      ActivityResult result;
-      result.isCancelled = true;
-      setResult(std::move(result));
-      finish();
-    }
     return;
   }
 
@@ -331,7 +415,9 @@ void BookStatsActivity::render(RenderLock&&) {
   }
   if (page == Page::Achievement) {
     BookStatsView::renderReadingAchievementPage(renderer, &mappedInput, bookTitle, bookAuthor, stats, globalStats,
-                                                /*showButtonHints=*/true);
+                                                /*showButtonHints=*/true,
+                                                /*hasHandoff=*/handoff.hasTarget());
+    if (achievementUi) achievementUi->renderUi();
     renderer.displayBuffer();
     return;
   }

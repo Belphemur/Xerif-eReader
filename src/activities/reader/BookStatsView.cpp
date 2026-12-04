@@ -1179,10 +1179,20 @@ void renderEditBookDatesPage(GfxRenderer& renderer, const MappedInputManager* ma
   }
 }
 
+AchievementContinueButton achievementContinueButtonRect(const GfxRenderer& renderer, const bool showButtonHints) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const Rect content = UITheme::getContentArea(renderer);
+  const int hintTop = content.y + content.height - (showButtonHints ? metrics.buttonHintsHeight : 0);
+  const int height = renderer.getLineHeight(UI_10_FONT_ID) + metrics.optionPopupSelectionVPadding * 2;
+  const int width = renderer.getTextWidth(UI_10_FONT_ID, tr(STR_CONTINUE)) + metrics.contentSidePadding * 2;
+  return AchievementContinueButton{content.x + content.width - metrics.contentSidePadding - width, hintTop - height - 6,
+                                   width, height};
+}
+
 void renderReadingAchievementPage(GfxRenderer& renderer, const MappedInputManager* mappedInput,
                                   const std::string& bookTitle, const std::string& bookAuthor,
                                   const BookReadingStats& stats, const GlobalReadingStats& globalStats,
-                                  const bool showButtonHints) {
+                                  const bool showButtonHints, const bool hasHandoff) {
   renderer.clearScreen();
 
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -1291,7 +1301,10 @@ void renderReadingAchievementPage(GfxRenderer& renderer, const MappedInputManage
   }
 
   if (showButtonHints && mappedInput) {
-    const auto labels = mappedInput->mapLabels(tr(STR_HOME), tr(STR_HOME), "", tr(STR_HOME));
+    // ADR-11: handoff instances exit with Continue on any button; stats-menu
+    // instances keep the historical Home hints and result contract.
+    const char* exitLabel = hasHandoff ? tr(STR_CONTINUE) : tr(STR_HOME);
+    const auto labels = mappedInput->mapLabels(exitLabel, exitLabel, "", exitLabel);
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
 }

@@ -788,38 +788,81 @@ TEST_F(ReadingStatsBinaryStoreTest, BookCompletionFlagsMigrateFromV7) {
   EXPECT_TRUE(reloaded.completionPromptDismissedAtHundred);
 }
 
-TEST_F(ReadingStatsBinaryStoreTest, BookFinishPromptDismissedFlagRoundtrip) {
-  // ADR-2 latch: finishPromptDismissed is bit2 of the v8 completionFlags byte
-  // [134] — no version bump, no size change (v8 stays 135 bytes). Unlike
-  // completionPromptDismissedAtHundred it has NO forward-page-turn reset and
-  // clears only on a completion-state change (setBookCompleted()).
+TEST_F(ReadingStatsBinaryStoreTest, BookFinishPromptPerBandLatchesRoundtrip) {
+  // Amendment 2/ADR-7: the two latches are bits 3/4 of the v8 completionFlags
+  // byte [134] — no version bump, no size change (v8 stays 135 bytes). Unlike
+  // completionPromptDismissedAtHundred they have NO forward-page-turn reset
+  // and clear only on a completion-state change.
   (void)BookReadingStats::remove(BOOK_DIR);
   BookReadingStats b;
-  b.finishPromptDismissed = true;
+  b.finishPromptDismissedFive = true;
+  b.finishPromptDismissedLate = true;
   b.save(BOOK_DIR);
 
   const auto bytes = readFileBytes(statsPath(BOOK_DIR, 8));
   ASSERT_EQ(bytes.size(), 135u);
   EXPECT_EQ(bytes[0], 8);
-  EXPECT_EQ(bytes[134], 0x04);  // bit2 set, bit0/bit1 clear
+  EXPECT_EQ(bytes[134], 0x18);  // bits 3+4 only; legacy bit 2 stays clear
 
   const BookReadingStats out = BookReadingStats::load(BOOK_DIR);
-  EXPECT_TRUE(out.finishPromptDismissed);
+  EXPECT_TRUE(out.finishPromptDismissedFive);
+  EXPECT_TRUE(out.finishPromptDismissedLate);
   EXPECT_FALSE(out.completionAchievementPending);
   EXPECT_FALSE(out.completionPromptDismissedAtHundred);
 
-  // All three completion flags coexist in the same byte.
+  // Each band persists independently.
+  b.finishPromptDismissedLate = false;
+  b.save(BOOK_DIR);
+  const auto fiveOnly = readFileBytes(statsPath(BOOK_DIR, 8));
+  ASSERT_EQ(fiveOnly.size(), 135u);
+  EXPECT_EQ(fiveOnly[134], 0x08);
+  EXPECT_FALSE(BookReadingStats::load(BOOK_DIR).finishPromptDismissedLate);
+
+  b.finishPromptDismissedFive = false;
+  b.finishPromptDismissedLate = true;
+  b.save(BOOK_DIR);
+  const auto lateOnly = readFileBytes(statsPath(BOOK_DIR, 8));
+  ASSERT_EQ(lateOnly.size(), 135u);
+  EXPECT_EQ(lateOnly[134], 0x10);
+
+  // All flags coexist in the same byte after re-adding the completion state.
   b.completionAchievementPending = true;
   b.completionPromptDismissedAtHundred = true;
   b.save(BOOK_DIR);
   const auto bytesAll = readFileBytes(statsPath(BOOK_DIR, 8));
   ASSERT_EQ(bytesAll.size(), 135u);
-  EXPECT_EQ(bytesAll[134], 0x07);
+  EXPECT_EQ(bytesAll[134], 0x13);  // achievement + hundred + late; five cleared
   const BookReadingStats reloaded = BookReadingStats::load(BOOK_DIR);
-  EXPECT_TRUE(reloaded.finishPromptDismissed);
+  EXPECT_FALSE(reloaded.finishPromptDismissedFive);
+  EXPECT_TRUE(reloaded.finishPromptDismissedLate);
   EXPECT_TRUE(reloaded.completionAchievementPending);
   EXPECT_TRUE(reloaded.completionPromptDismissedAtHundred);
 
+  (void)BookReadingStats::remove(BOOK_DIR);
+}
+
+TEST_F(ReadingStatsBinaryStoreTest, LegacyFinishPromptLatchMigratesToBothBands) {
+  // A reader who dismissed the old single prompt must not be re-prompted in
+  // either new band: legacy bit 2 maps to both latches on load.
+  (void)BookReadingStats::remove(BOOK_DIR);
+  std::vector<uint8_t> legacy(135, 0);
+  legacy[0] = 8;
+  legacy[134] = 0x04;
+  {
+    HalFile f;
+    ASSERT_TRUE(Storage.openFileForWrite("TEST", statsPath(BOOK_DIR, 8), f));
+    ASSERT_EQ(f.write(legacy.data(), legacy.size()), legacy.size());
+  }
+
+  const BookReadingStats loaded = BookReadingStats::load(BOOK_DIR);
+  EXPECT_TRUE(loaded.finishPromptDismissedFive);
+  EXPECT_TRUE(loaded.finishPromptDismissedLate);
+
+  // A subsequent save rewrites the record with the per-band bits only.
+  loaded.save(BOOK_DIR);
+  const auto rewritten = readFileBytes(statsPath(BOOK_DIR, 8));
+  ASSERT_EQ(rewritten.size(), 135u);
+  EXPECT_EQ(rewritten[134], 0x18);
   (void)BookReadingStats::remove(BOOK_DIR);
 }
 

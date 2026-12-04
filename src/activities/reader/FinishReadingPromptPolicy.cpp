@@ -2,28 +2,32 @@
 
 namespace finish_prompt {
 
-Decision evaluate(const float progressPercent, const bool settingEnabled, const bool bookCompleted,
-                  const bool promptDismissed) {
-  // ADR-2: once dismissed the modal never fires again for this book — the
-  // latch has no forward-page-turn reset, unlike completionPromptDismissedAtHundred.
-  if (promptDismissed) return Decision::Latched;
-  // Completed books are owned by the existing achievement flow; the prompt is
-  // moot (and ADR-5 requires !stats.isCompleted to fire).
-  if (bookCompleted) return Decision::None;
-  // ADR-3: the setting gates only the new threshold modals.
-  if (!settingEnabled) return Decision::None;
-  // ADR-5: the threshold modal fires only strictly below the 99.5% completion
-  // boundary. ADR-6: at/past the 99.5% completion boundary the existing
-  // end-of-book flow owns the finish UX (final page / "Mark as finished?"
-  // prompt) — the threshold modal never fires there, so the two prompts
-  // cannot stack. Progress is compared UNROUNDED so a 99.49% read is not
-  // skipped by a 99.5% display rounding error.
-  if (progressPercent >= 99.5f) return Decision::None;
-  // ADR-5: fire when >= 90% read, showing the crossed band's value (10/5/1).
-  if (progressPercent >= 99.0f) return Decision::Fire1;
-  if (progressPercent >= 95.0f) return Decision::Fire5;
-  if (progressPercent >= 90.0f) return Decision::Fire10;
+Decision evaluate(const Input& input) {
+  // Amendment 2/ADR-7: latches are per band. Both set means no prompt can ever
+  // fire for this book until a completion-state change clears them; the verdict
+  // is reported even when the setting is off or the book is completed so
+  // callers never re-latch on save.
+  if (input.dismissed.five && input.dismissed.late) return Decision::Latched;
+  // A completed book is owned by the existing achievement flow (ADR-5).
+  if (input.bookCompleted) return Decision::None;
+  // ADR-3: the setting gates only the new proactive modals.
+  if (!input.settingEnabled) return Decision::None;
+  // ADR-6: at/past 99.5% the end-of-book flow owns completion, so the readout
+  // never claims "1% left" on the last readable page. Unrounded input keeps a
+  // 99.49% page in the late band.
+  if (input.progressPercent >= 99.5f) return Decision::None;
+
+  // ADR-8: chapter detection is reader-owned; without chapter metadata the
+  // late band falls back to the legacy >= 99% progress boundary.
+  const bool lateReached = input.hasChapterMetadata ? input.enteredLastTwoChapters : input.progressPercent >= 99.0f;
+  // When both bands are available on one settled frame the later (more
+  // specific) chapter boundary wins; the 5% latch is untouched and can still
+  // fire on a subsequent forward turn.
+  if (lateReached && !input.dismissed.late) return Decision::FireLate;
+  if (input.progressPercent >= 95.0f && !input.dismissed.five) return Decision::Fire5;
   return Decision::None;
 }
+
+bool hasUsableChapterBoundary(const int itemCount) { return itemCount >= 3; }
 
 }  // namespace finish_prompt

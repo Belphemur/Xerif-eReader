@@ -13,8 +13,8 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr fui::ActionId ACTION_YES = 1;
-constexpr fui::ActionId ACTION_KEEP = 2;
+constexpr fui::ActionId ACTION_END = 1;
+constexpr fui::ActionId ACTION_CONTINUE = 2;
 // Absorbs taps on the dialog body (needs no handler); the activity treats an
 // unrouted release with real coordinates as tap-outside = dismiss.
 constexpr fui::ActionId ACTION_CHROME = 5;
@@ -37,8 +37,8 @@ void FinishReadingPromptActivity::onEnter() {
     }
   }
   resetUi();
-  app.on(ACTION_YES, &FinishReadingPromptActivity::onYesEvent, this);
-  app.on(ACTION_KEEP, &FinishReadingPromptActivity::onKeepEvent, this);
+  app.on(ACTION_END, &FinishReadingPromptActivity::onEndEvent, this);
+  app.on(ACTION_CONTINUE, &FinishReadingPromptActivity::onContinueEvent, this);
   app.setScreen(&FinishReadingPromptActivity::promptScreen, this);
   requestUpdate();
 }
@@ -57,13 +57,13 @@ void FinishReadingPromptActivity::dismiss() {
   finish();
 }
 
-void FinishReadingPromptActivity::onYesEvent(const fui::ActionEvent&, void* user) {
+void FinishReadingPromptActivity::onEndEvent(const fui::ActionEvent&, void* user) {
   auto* self = static_cast<FinishReadingPromptActivity*>(user);
   self->app.clearTapFlash();  // the tap leaves this screen
   self->confirm();
 }
 
-void FinishReadingPromptActivity::onKeepEvent(const fui::ActionEvent&, void* user) {
+void FinishReadingPromptActivity::onContinueEvent(const fui::ActionEvent&, void* user) {
   auto* self = static_cast<FinishReadingPromptActivity*>(user);
   self->app.clearTapFlash();
   self->dismiss();
@@ -79,9 +79,9 @@ bool FinishReadingPromptActivity::isStaleRelease(const MappedInputManager::Butto
 }
 
 void FinishReadingPromptActivity::loop() {
-  // Touch goes through the FreeInkApp: render() registered the Yes/Keep pills and
-  // the chrome guard. Runs before the Back handler so a tap inside the dialog is
-  // consumed here and never reaches the reader's page-turn gesture handlers.
+  // Touch goes through the FreeInkApp: render() registered the Continue/End pills
+  // and the chrome guard. Runs before the Back handler so a tap inside the dialog
+  // is consumed here and never reaches the reader's page-turn gesture handlers.
   const auto route = routeTouch(mappedInput, false, /*routeHeld=*/true);
   if (route.routed && app.invalidated()) requestUpdate();
   if (route) return;
@@ -94,11 +94,11 @@ void FinishReadingPromptActivity::loop() {
     return;
   }
 
-  // Button boards: every physical key answers "Keep reading". The side keys are
+  // Button boards: every physical key answers "Continue". The side keys are
   // the reader's page-turn keys and the front row includes Back/Confirm, so no
   // habitual key press — nor the release of a key held from before the modal
-  // opened — can ever mark the book finished. "Yes, finished" is touch-only;
-  // button-board completion still runs through the existing end-of-book flow.
+  // opened — can ever mark the book finished. "End" is touch-only; button-board
+  // completion still runs through the existing end-of-book flow.
   const auto handleButton = [this](const MappedInputManager::Button button) {
     if (!mappedInput.wasReleased(button)) return false;
     if (isStaleRelease(button)) return true;  // consumed, not an answer
@@ -148,7 +148,7 @@ void FinishReadingPromptActivity::buildPromptScreen(UiScreen& screen) {
 
   // Dialog chrome and slots, styled exactly like UiSliderDialog/OptionPopup:
   // bordered popup panel per theme frame metrics, body-font caption, then the
-  // Yes/Keep pills as one bottom row on touch boards. Static because the props
+  // Continue/End pills as one bottom row on touch boards. Static because the props
   // embed StyleSets, well past the 256-byte local stack budget; every field is
   // reassigned each build.
   fui::DialogOption options[2];
@@ -157,10 +157,10 @@ void FinishReadingPromptActivity::buildPromptScreen(UiScreen& screen) {
   props.title = I18N.get(StrId::STR_ALMOST_THERE);
   props.headline = readout;
   if (touch) {
-    options[0].label = I18N.get(StrId::STR_YES_FINISHED);
-    options[0].action = ACTION_YES;
-    options[1].label = I18N.get(StrId::STR_KEEP_READING);
-    options[1].action = ACTION_KEEP;
+    options[0].label = I18N.get(StrId::STR_CONTINUE);
+    options[0].action = ACTION_CONTINUE;
+    options[1].label = I18N.get(StrId::STR_END);
+    options[1].action = ACTION_END;
     props.options = options;
     props.optionCount = 2;
   } else {
@@ -222,16 +222,14 @@ void FinishReadingPromptActivity::buildPromptScreen(UiScreen& screen) {
   screen.target().text(fui::Rect{band.x, questionY, band.width, bodyLh}, question, questionText);
 
   if (!touch) {
-    // Every physical key = Keep reading (loop() maps all buttons to dismiss;
-    // "Yes, finished" is touch-only) — built from separate label + answer
-    // strings so the layout doesn't depend on a separator hidden in
-    // translated text.
+    // Every physical key = Continue (loop() maps all buttons to dismiss;
+    // "End" is touch-only) — built from separate label + answer strings so the
+    // layout doesn't depend on a separator hidden in translated text.
     char hintFront[96];
     snprintf(hintFront, sizeof(hintFront), "%s %s", I18N.get(StrId::STR_STEP_HINT_FRONT),
-             I18N.get(StrId::STR_KEEP_READING));
+             I18N.get(StrId::STR_CONTINUE));
     char hintSide[96];
-    snprintf(hintSide, sizeof(hintSide), "%s %s", I18N.get(StrId::STR_STEP_HINT_SIDE),
-             I18N.get(StrId::STR_KEEP_READING));
+    snprintf(hintSide, sizeof(hintSide), "%s %s", I18N.get(StrId::STR_STEP_HINT_SIDE), I18N.get(StrId::STR_CONTINUE));
 
     const int16_t hintY = static_cast<int16_t>(questionY + bodyLh + theme.spaceMd);
     screen.target().text(fui::Rect{band.x, hintY, band.width, capLh}, hintFront, suffixText);

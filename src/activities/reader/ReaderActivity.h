@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 
+#include "CompletionHandoff.h"
 #include "EndOfBookOptions.h"
 #include "ReaderSession.h"
 #include "activities/Activity.h"
@@ -77,6 +78,10 @@ class ReaderActivity : public Activity {
   // Readers override this to run format-specific completion/achievement flow
   // before the activity actually leaves the stack.
   virtual void onGoHomeRequested();
+  // End-of-Book picks use this with the carried target: the readers run their
+  // completion flow first, then the achievement screen delivers the handoff.
+  void deliverCompletionHandoff(const CompletionHandoff& handoff);
+  virtual void onCompletionExitRequested(const CompletionHandoff& handoff = {}) { deliverCompletionHandoff(handoff); }
 
   void notePageTurn(bool forward, bool succeeded);
   void flushReaderSession();
