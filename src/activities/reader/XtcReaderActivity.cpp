@@ -36,20 +36,9 @@ struct ChapterBoundary {
 
 ChapterBoundary xtcChapterBoundary(Xtc& xtc, const uint32_t currentPage) {
   if (!xtc.hasChapters()) return {};
-  const auto& chapters = xtc.getChapters();
-  if (chapters.size() < 2) return {};
-
-  size_t index = chapters.size();
-  for (size_t i = 0; i < chapters.size(); ++i) {
-    const auto& chapter = chapters[i];
-    if (chapter.endPage >= chapter.startPage && currentPage >= chapter.startPage && currentPage <= chapter.endPage) {
-      index = i;
-      break;
-    }
-  }
-  // Trailing pages after the last declared chapter still belong to it.
-  if (index == chapters.size() && currentPage >= chapters.back().startPage) index = chapters.size() - 1;
-  return {true, index + 2 >= chapters.size()};
+  // The parser caches only the second-to-last chapter's start page; calling
+  // getChapters() here would materialise every chapter name on a page turn.
+  return {true, xtc.isInLastTwoChapters(currentPage)};
 }
 }  // namespace
 #endif

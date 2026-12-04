@@ -3,6 +3,7 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 
 #include <utility>
 
@@ -10,6 +11,8 @@
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+
+namespace fui = freeink::ui;
 
 BookStatsActivity::BookStatsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string title,
                                      std::string author, const BookReadingStats& initialStats,
@@ -43,12 +46,23 @@ void BookStatsActivity::onEnter() {
   } else {
     titleX = -1;  // sentinel: render() falls back to tr(STR_READING_STATS) which is centered by the renderer
   }
+  if (page == Page::Achievement && handoff.hasTarget() && mappedInput.hasTouch()) {
+    achievementUi = makeUniqueNoThrow<UiAppHost>(renderer);
+    if (!achievementUi) {
+      LOG_ERR("BOOKSTATS", "OOM: achievement Continue control");
+    } else {
+      achievementUi->resetUi();
+      achievementUi->app.on(kContinueAction, &BookStatsActivity::onContinueEvent, this);
+      achievementUi->app.setScreen(&BookStatsActivity::achievementScreen, this);
+    }
+  }
   // First paint is ours to request (see GlobalStatsActivity::onEnter).
   requestUpdate();
 }
 
 void BookStatsActivity::onExit() {
   saveStats();
+  achievementUi.reset();
   renderer.setOrientation(previousOrientation);
   Activity::onExit();
 }
@@ -265,11 +279,11 @@ void BookStatsActivity::saveStats() {
 }
 
 void BookStatsActivity::deliverHandoff() {
-  CompletionHandoff target;
-  std::swap(target, handoff);  // consume once without copying the path again
-  switch (target.target) {
+  // Keep the handoff until replaceActivity() destroys this activity: an OOM in
+  // goToReader() leaves us on this screen and the user can tap Continue again.
+  switch (handoff.target) {
     case CompletionHandoff::Target::OpenBook:
-      onSelectBook(target.bookPath);
+      onSelectBook(handoff.bookPath);
       return;
     case CompletionHandoff::Target::Home:
       onGoHome();
@@ -284,6 +298,30 @@ void BookStatsActivity::deliverHandoff() {
       finish();
       return;
   }
+}
+
+void BookStatsActivity::onContinueEvent(const fui::ActionEvent&, void* user) {
+  auto* self = static_cast<BookStatsActivity*>(user);
+  if (!self->achievementUi) return;
+  self->achievementUi->app.clearTapFlash();  // the tap leaves this screen
+  self->continueRequested = true;
+}
+
+void BookStatsActivity::achievementScreen(UiAppHost::UiScreen& screen, void* user) {
+  static_cast<BookStatsActivity*>(user)->buildAchievementScreen(screen);
+}
+
+void BookStatsActivity::buildAchievementScreen(UiAppHost::UiScreen& screen) {
+  const auto button = BookStatsView::achievementContinueButtonRect(renderer, /*showButtonHints=*/true);
+  fui::ButtonProps props;
+  props.label = I18N.get(StrId::STR_CONTINUE);
+  props.action = kContinueAction;
+  props.inputMask = fui::InputTouch;
+  props.text = screen.theme().bodyText;
+  fui::button(screen.frame(),
+              fui::Rect{static_cast<int16_t>(button.x), static_cast<int16_t>(button.y),
+                        static_cast<int16_t>(button.width), static_cast<int16_t>(button.height)},
+              props);
 }
 
 void BookStatsActivity::loop() {
@@ -313,18 +351,16 @@ void BookStatsActivity::loop() {
   }
 
   if (page == Page::Achievement) {
-    if (handoff.hasTarget()) {
-      // ADR-11: touch Continue sits at the bottom right; any physical key is
-      // the same exit. The handoff is carried by this surviving activity —
-      // never by the reader that replaceActivity() destroyed.
-      int touchX = 0;
-      int touchY = 0;
-      const auto button = BookStatsView::achievementContinueButtonRect(renderer, /*showButtonHints=*/true);
-      if (mappedInput.hasTouch() && mappedInput.wasScreenTapped(touchX, touchY) && button.contains(touchX, touchY)) {
+    if (achievementUi) {
+      const auto route = achievementUi->routeTouch(mappedInput);
+      if (route.routed && achievementUi->app.invalidated()) requestUpdate();
+      if (continueRequested) {
+        continueRequested = false;
         deliverHandoff();
         return;
       }
     }
+    // ADR-11: any physical key exits with the same handoff.
     if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
         mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
         mappedInput.wasReleased(MappedInputManager::Button::Down) ||
@@ -377,6 +413,7 @@ void BookStatsActivity::render(RenderLock&&) {
     BookStatsView::renderReadingAchievementPage(renderer, &mappedInput, bookTitle, bookAuthor, stats, globalStats,
                                                 /*showButtonHints=*/true,
                                                 /*hasHandoff=*/handoff.hasTarget());
+    if (achievementUi) achievementUi->renderUi();
     renderer.displayBuffer();
     return;
   }

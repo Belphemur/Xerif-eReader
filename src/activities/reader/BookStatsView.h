@@ -10,17 +10,13 @@
 class GfxRenderer;
 class MappedInputManager;
 
-// Touch hit band of the Achievement page's Continue button. Renderer and loop
-// share this geometry so a tap always lands on the drawn control.
+// Geometry of the Achievement page's FUI-hosted Continue button, inside the
+// oriented content area so board insets and rotated panels stay clear.
 struct AchievementContinueButton {
   int x = 0;
   int y = 0;
   int width = 0;
   int height = 0;
-
-  bool contains(const int px, const int py) const {
-    return width > 0 && height > 0 && px >= x && py >= y && px < x + width && py < y + height;
-  }
 };
 
 constexpr size_t FINISHED_BOOKS_ENTRIES_PER_PAGE = 4;

@@ -1181,11 +1181,11 @@ void renderEditBookDatesPage(GfxRenderer& renderer, const MappedInputManager* ma
 
 AchievementContinueButton achievementContinueButtonRect(const GfxRenderer& renderer, const bool showButtonHints) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const int hintTop =
-      renderer.getScreenHeight() - (showButtonHints ? metrics.buttonHintsHeight : metrics.contentSidePadding);
+  const Rect content = UITheme::getContentArea(renderer);
+  const int hintTop = content.y + content.height - (showButtonHints ? metrics.buttonHintsHeight : 0);
   const int height = renderer.getLineHeight(UI_10_FONT_ID) + metrics.optionPopupSelectionVPadding * 2;
   const int width = renderer.getTextWidth(UI_10_FONT_ID, tr(STR_CONTINUE)) + metrics.contentSidePadding * 2;
-  return AchievementContinueButton{renderer.getScreenWidth() - metrics.contentSidePadding - width, hintTop - height - 6,
+  return AchievementContinueButton{content.x + content.width - metrics.contentSidePadding - width, hintTop - height - 6,
                                    width, height};
 }
 
@@ -1298,20 +1298,6 @@ void renderReadingAchievementPage(GfxRenderer& renderer, const MappedInputManage
     renderer.drawRoundedRect(cardX, totalReadingCardY, cardW, totalReadingCardH, 2, 12, true);
     drawStatCell(renderer, cardX, cardW, totalReadingCardY, totalReadingCardH, value,
                  tr(STR_STATS_TOTAL_READING_TIME_LBL));
-  }
-
-  if (hasHandoff && mappedInput && mappedInput->hasTouch()) {
-    // ADR-11: touch-only Continue pill at the bottom right. It sits over the
-    // full-width total-reading card but clear of its centred value text.
-    const auto button = achievementContinueButtonRect(renderer, showButtonHints);
-    if (button.width > 0 && button.height > 0) {
-      const char* label = tr(STR_CONTINUE);
-      const int textWidth = renderer.getTextWidth(UI_10_FONT_ID, label);
-      const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
-      renderer.drawRoundedRect(button.x, button.y, button.width, button.height, 2, 6, true);
-      renderer.drawText(UI_10_FONT_ID, button.x + (button.width - textWidth) / 2,
-                        button.y + (button.height - lineHeight) / 2, label);
-    }
   }
 
   if (showButtonHints && mappedInput) {

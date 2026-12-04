@@ -47,6 +47,14 @@ goes past the end does complete the book. The prompt depends on the
 book's section metadata being loaded; if it isn't yet, the prompt is
 skipped — but crossing past the end still completes the book.
 
+Near the end, a separate prompt asks whether to finish: once at 5% left and
+again when you enter the last two chapters (or at 1% left for books without
+chapter metadata). "Continue" only silences that one band; "End" records the
+book as finished. Choosing another book or Home on the End-of-Book screen
+shows the congratulations screen first when the completion is new, then
+carries out your choice when you tap Continue there. On a reread the
+congratulations screen is skipped.
+
 ## Fixing dates
 
 On a book's stats screen you can edit its start and finish dates (and its

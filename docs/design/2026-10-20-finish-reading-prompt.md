@@ -1,7 +1,9 @@
-# Finish-Reading Prompt Modal (10% / 5% / 1%)
+# Finish-Reading Prompt Modal (5% left / last two chapters)
 
 **Date:** 2026-10-20
 **Status:** Accepted — design agreed with the owner; implementation delegated to pi.
+**Current contract:** Amendment 2 (2026-12-03) below supersedes the original
+10% / 5% / 1% bands; the earlier ADR text is retained as history.
 
 ## Summary
 
@@ -222,7 +224,9 @@ activity/threshold helper, called from both — not two divergent copies.
   that setting is on, achievement screen shown once
   (`completionAchievementPending` cleared after display).
 - `pio run -e x4pro` clean; no untracked `platformio.local.ini`; `gh` resolves
-  against `Belphemur/Xerif-eReader`.# Amendment 2 (2026-12-03): End-of-book finish-flow rework
+  against `Belphemur/Xerif-eReader`.
+
+# Amendment 2 (2026-12-03): End-of-book finish-flow rework
 
 **Status:** Accepted — design agreed with the owner 2026-12-03; implementation
 delegated to pi. Owner answered four decision prompts (all timed out →
@@ -306,6 +310,10 @@ still binding — no new congrats screen, no duplicated side effects).
 Button boards: hint lines read "Front: Continue" / "Side: Continue"; every
 physical key still answers Continue; **End remains touch-only** so no
 habitual key press can complete a book (ADR-4 safety contract unchanged).
+
+**As implemented (2026-12-03):** handoff instances show "Continue" in the
+Achievement button hints instead of "Home"; stats-menu instances keep "Home"
+unchanged.
 
 New I18n keys `STR_CONTINUE`, `STR_END` (english.yaml + `scripts/gen_i18n.py`
 regeneration; generated files never hand-edited). `STR_YES_FINISHED` /

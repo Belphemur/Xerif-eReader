@@ -1,11 +1,13 @@
 #pragma once
 
+#include <memory>
 #include <string>
 
 #include "BookReadingStats.h"
 #include "CompletionHandoff.h"
 #include "GlobalReadingStats.h"
 #include "activities/Activity.h"
+#include "components/UiAppHost.h"
 
 // Per-book reading-stats viewer. The summary page keeps the reader's
 // Clear-pace Confirm contract; Edit Dates is a second page and Achievement is
@@ -24,6 +26,10 @@ class BookStatsActivity final : public Activity {
   int titleX = 0;              // cached text origin (screenWidth - titleWidth) / 2
   BookReadingStats stats;
   GlobalReadingStats globalStats;
+  // ADR-11: the touch Continue control is a real FUI action; only handoff
+  // instances allocate a host, so stats-menu instances pay nothing.
+  std::unique_ptr<UiAppHost> achievementUi;
+  bool continueRequested = false;
   // ADR-10: target of an End-of-Book pick. Only achievement instances opened
   // from a reader carry one; stats-menu instances stay stateless.
   CompletionHandoff handoff;
@@ -37,6 +43,9 @@ class BookStatsActivity final : public Activity {
   void adjustSelectedDateField(int delta);
   void applyCompletedState(bool completed);
   void deliverHandoff();
+  static void achievementScreen(UiAppHost::UiScreen& screen, void* user);
+  void buildAchievementScreen(UiAppHost::UiScreen& screen);
+  static void onContinueEvent(const freeink::ui::ActionEvent& event, void* user);
   ReadingStatsDate defaultDateForField(bool finishedField) const;
   void clearEditedDate(bool finishedField);
   bool shouldClearDateOnAdjust(const ReadingStatsDate& date, bool finishedField, int fieldIndex, int delta) const;
@@ -44,6 +53,8 @@ class BookStatsActivity final : public Activity {
   void saveStats();
 
  public:
+  static constexpr freeink::ui::ActionId kContinueAction = 1;
+
   explicit BookStatsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string title,
                              std::string author, const BookReadingStats& stats, std::string bookCachePath = {},
                              const GlobalReadingStats& initialGlobalStats = {},

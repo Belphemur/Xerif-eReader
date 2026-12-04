@@ -136,4 +136,58 @@ TEST(XtcParser, TruncatedFirstPageKeepsContainerDepth) {
   EXPECT_EQ(parser.loadPage(0, buffer, sizeof(buffer)), 0u);
 }
 
+// Four pages, three chapters (1 / 2-3 / 4). Chapter records sit between the
+// header and the page table, matching the on-disk 96-byte record layout.
+std::vector<uint8_t> buildChapteredBook() {
+  constexpr uint32_t kPageCount = 4;
+  constexpr uint32_t kChapterCount = 3;
+  constexpr size_t kChapterSize = 96;
+  XtcHeader header{};
+  header.magic = XTC_MAGIC;
+  header.versionMajor = 1;
+  header.pageCount = kPageCount;
+  header.hasChapters = 1;
+  header.chapterOffset = sizeof(XtcHeader);
+  header.pageTableOffset = header.chapterOffset + kChapterCount * kChapterSize;
+  header.dataOffset = header.pageTableOffset + kPageCount * sizeof(PageTableEntry);
+
+  XtgPageHeader page{};
+  page.magic = XTG_MAGIC;
+  page.width = kSide;
+  page.height = kSide;
+  page.dataSize = payloadSize(XTG_MAGIC);
+  std::vector<uint8_t> bytes(header.dataOffset + sizeof(XtgPageHeader) + page.dataSize, kFill);
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  std::memcpy(bytes.data() + header.dataOffset, &page, sizeof(page));
+  const PageTableEntry entry{header.dataOffset, static_cast<uint32_t>(sizeof(XtgPageHeader) + page.dataSize), kSide,
+                             kSide};
+  for (uint32_t i = 0; i < kPageCount; ++i) {
+    std::memcpy(bytes.data() + header.pageTableOffset + i * sizeof(entry), &entry, sizeof(entry));
+  }
+  const uint16_t ranges[][2] = {{1, 1}, {2, 3}, {4, 4}};
+  for (uint32_t i = 0; i < kChapterCount; ++i) {
+    uint8_t* record = bytes.data() + header.chapterOffset + i * kChapterSize;
+    std::memset(record, 0, kChapterSize);
+    record[0] = static_cast<uint8_t>('C' + i);
+    std::memcpy(record + 0x50, &ranges[i][0], sizeof(uint16_t));
+    std::memcpy(record + 0x52, &ranges[i][1], sizeof(uint16_t));
+  }
+  return bytes;
+}
+
+TEST(XtcParser, ChapterBoundaryProbeAvoidsFullChapterTable) {
+  Storage.setFile(kPath, buildChapteredBook());
+  XtcParser parser;
+  ASSERT_EQ(parser.open(kPath), XtcError::OK);
+  ASSERT_TRUE(parser.hasChapters());
+
+  EXPECT_FALSE(parser.isInLastTwoChapters(0));
+  EXPECT_TRUE(parser.isInLastTwoChapters(1));  // second-to-last chapter starts here
+  EXPECT_TRUE(parser.isInLastTwoChapters(3));
+
+  // The chapter UI still gets names when it asks for them.
+  EXPECT_EQ(parser.getChapters().size(), 3u);
+  EXPECT_EQ(parser.getChapters()[0].name, "C");
+}
+
 }  // namespace

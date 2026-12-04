@@ -42,7 +42,7 @@ way it is.
 | [2026-10-08-ttf-position-restore-without-full-reindex.md](2026-10-08-ttf-position-restore-without-full-reindex.md) | Restore the reading position without a full reindex (TTF/FIBP path) | 2026-10-08 |
 | [2026-10-14-quick-font-preview-page-local-relayout.md](2026-10-14-quick-font-preview-page-local-relayout.md) | Quick font preview — page-local relayout (ADR) | 2026-10-14 |
 | [2026-10-20-finish-reading-modal.md](2026-10-20-finish-reading-modal.md) | Finish-Reading Prompt Modal (10% / 5% / 1%) | 2026-10-20 |
-| [2026-10-20-finish-reading-prompt.md](2026-10-20-finish-reading-prompt.md) | Finish-Reading Prompt Modal (10% / 5% / 1%) | 2026-10-20 |
+| [2026-10-20-finish-reading-prompt.md](2026-10-20-finish-reading-prompt.md) | Finish-Reading Prompt Modal (5% left / last two chapters) | 2026-10-20 |
 | [2026-10-23-cover-sleep-progress.md](2026-10-23-cover-sleep-progress.md) | Design: Reading Progress on Cover Sleep/Shutdown Screens | 2026-10-23 |
 | [2026-10-24-cover-sleep-progress-details.md](2026-10-24-cover-sleep-progress-details.md) | Design: richer cover sleep/shutdown progress line | 2026-10-24 |
 | [2026-10-26-hint-mode-bench-results.md](2026-10-26-hint-mode-bench-results.md) | Hint-mode bench results: can TTF hinting be increased? (2026-10-26) | 2026-10-26 |

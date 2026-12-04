@@ -9,6 +9,7 @@
 
 #include <HalStorage.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -74,6 +75,10 @@ class XtcParser {
 
   bool hasChapters() const { return m_hasChapters; }
   const std::vector<ChapterInfo>& getChapters();
+  // Bounded chapter-boundary probe for the finish-reading prompt: caches only
+  // the second-to-last chapter's start page, never chapter names or the full
+  // table (which getChapters() lazily materialises for the chapter UI).
+  bool isInLastTwoChapters(uint32_t page);
 
   // Error information
   XtcError getLastError() const { return m_lastError; }
@@ -91,6 +96,9 @@ class XtcParser {
   uint8_t m_bitDepth;  // 1 = XTC/XTG (1-bit), 2 = XTCH/XTH (2-bit)
   bool m_hasChapters;
   bool m_chaptersLoaded;
+  bool m_lastTwoLoaded = false;
+  bool m_hasLastTwo = false;
+  uint16_t m_secondLastChapterStart = 0;
   XtcError m_lastError;
 
   // Internal helper functions
@@ -99,6 +107,8 @@ class XtcParser {
   XtcError readTitle();
   XtcError readAuthor();
   XtcError readChapters();
+  XtcError chapterRecordArea(uint64_t& offset, size_t& count);
+  XtcError readLastTwoChapterStarts();
   bool readPageTableEntry(uint32_t pageIndex, PageInfo& info);
 
   // File handle management — reopen on demand, close after use
