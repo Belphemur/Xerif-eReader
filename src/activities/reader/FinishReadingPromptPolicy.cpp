@@ -28,4 +28,6 @@ Decision evaluate(const Input& input) {
   return Decision::None;
 }
 
+bool hasUsableChapterBoundary(const int itemCount) { return itemCount >= 3; }
+
 }  // namespace finish_prompt

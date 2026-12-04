@@ -27,19 +27,18 @@
 
 #ifdef READING_STATS_ENABLED
 namespace {
-// ADR-8: XTC owns chapter geometry. A single-chapter (or chapter-less) book has
-// no second-to-last chapter, so the policy falls back to its 1% band.
+// ADR-8: XTC owns chapter geometry. Fewer than three valid chapters (or a
+// second-to-last chapter starting on page 0) has no meaningful late boundary,
+// so the policy falls back to its 1% band.
 struct ChapterBoundary {
   bool hasMetadata = false;
   bool enteredLastTwo = false;
 };
 
 ChapterBoundary xtcChapterBoundary(Xtc& xtc, const uint32_t currentPage) {
-  if (!xtc.hasChapters() || !xtc.hasTwoValidChapters()) return {};
+  if (!xtc.hasLateChapterMetadata()) return {};
   // The parser caches only the second-to-last chapter's start page; calling
   // getChapters() here would materialise every chapter name on a page turn.
-  // With fewer than two valid chapters there is no chapter boundary, so the
-  // policy falls back to its 1% progress band.
   return {true, xtc.isInLastTwoChapters(currentPage)};
 }
 }  // namespace

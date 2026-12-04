@@ -307,6 +307,15 @@ dismissal" is superseded by ADR-7 for bands after the dismissed one. The
 "dismissal is per book, cleared on completion-state change" storage rule is
 retained per-band.
 
+**Review correction (2026-12-04):** a two-item spine or two-valid-chapter XTC
+book has no meaningful late boundary — the second-to-last item is the first
+one and would fire on the first forward page turn. Readers now pass chapter
+metadata only with at least three items (XTC also requires the second-to-last
+start after page 0); smaller books keep the 1% fallback. The XTC probe reads at
+most 512 chapter records per book, treats a truncated scan as no boundary,
+closes its file handle on every path, and uses `readChapters()`' NUL-first-name
+terminator rule.
+
 ### ADR-9: Prompt copy — Continue / End
 
 Touch pills: **Continue** (dismiss; per-band latch) / **End** (confirm →
@@ -355,6 +364,10 @@ behavior); button hints follow the cleaner of (Home, Continue) — the
 implementer picks one and records it. Instances launched from the stats
 menus (Summary page, no handoff) keep today's behavior: any key exits, no
 Continue button.
+
+**Review correction (2026-12-04):** Up and Left releases also deliver the
+handoff on the achievement page. Stats-menu instances keep their historical
+key set; the extra keys do not change that path.
 
 ## Verification
 

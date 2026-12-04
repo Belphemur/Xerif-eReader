@@ -195,8 +195,83 @@ TEST(XtcParser, SingleChapterBookUsesProgressFallback) {
   XtcParser parser;
   ASSERT_EQ(parser.open(kPath), XtcError::OK);
   ASSERT_TRUE(parser.hasChapters());
-  EXPECT_FALSE(parser.hasTwoValidChapters());
+  EXPECT_FALSE(parser.hasLateChapterMetadata());
   EXPECT_FALSE(parser.isInLastTwoChapters(3));
+}
+
+TEST(XtcParser, TwoChapterBookUsesProgressFallback) {
+  // With two chapters the second-to-last one starts on page 0, so the late
+  // band would fire on the first forward page turn. Fall back to 1% instead.
+  Storage.setFile(kPath, buildChapteredBook({{1, 2}, {3, 4}}));
+  XtcParser parser;
+  ASSERT_EQ(parser.open(kPath), XtcError::OK);
+  ASSERT_TRUE(parser.hasChapters());
+  EXPECT_FALSE(parser.hasLateChapterMetadata());
+  EXPECT_FALSE(parser.isInLastTwoChapters(0));
+  EXPECT_FALSE(parser.isInLastTwoChapters(1));
+}
+
+TEST(XtcParser, NulFirstNameByteTerminatesBoundaryProbe) {
+  for (const bool trailingGarbage : {false, true}) {
+    auto bytes = buildChapteredBook({{1, 4}, {0, 0}});
+    uint8_t* terminator = bytes.data() + sizeof(XtcHeader) + 96;
+    std::memset(terminator, 0, 96);
+    if (trailingGarbage) terminator[7] = 'X';
+    Storage.setFile(kPath, std::move(bytes));
+    XtcParser parser;
+    ASSERT_EQ(parser.open(kPath), XtcError::OK);
+    ASSERT_TRUE(parser.hasChapters());
+    EXPECT_FALSE(parser.hasLateChapterMetadata());
+  }
+}
+
+TEST(XtcParser, BoundaryProbeClosesFileOnEarlyReturn) {
+  auto bytes = buildChapteredBook({{1, 4}});
+  XtcHeader header{};
+  std::memcpy(&header, bytes.data(), sizeof(header));
+  header.chapterOffset = 0;  // chapter flag is set, but there is no chapter area
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  Storage.setFile(kPath, std::move(bytes));
+  XtcParser parser;
+  ASSERT_EQ(parser.open(kPath), XtcError::OK);
+  Storage.openCalls = 0;
+  EXPECT_FALSE(parser.hasLateChapterMetadata());
+  // The zero-offset probe reopens the source once; a later page-table read
+  // must reopen it again because the probe released the handle.
+  EXPECT_EQ(Storage.openCalls, 1u);
+  PageInfo info{};
+  EXPECT_TRUE(parser.getPageInfo(0, info));
+  EXPECT_EQ(Storage.openCalls, 2u);
+}
+
+TEST(XtcParser, OversizedChapterAreaStaysBounded) {
+  constexpr size_t kChapterSize = 96;
+  const size_t records = XtcParser::kMaxChapterProbeRecords + 20;
+  XtcHeader header{};
+  header.magic = XTC_MAGIC;
+  header.versionMajor = 1;
+  header.pageCount = 4;
+  header.hasChapters = 1;
+  header.chapterOffset = sizeof(XtcHeader);
+  header.pageTableOffset = header.chapterOffset + records * kChapterSize;
+  header.dataOffset = header.pageTableOffset + 4 * sizeof(PageTableEntry);
+  std::vector<uint8_t> bytes(header.dataOffset + 16, 0);
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  for (size_t i = 0; i < records; ++i) {
+    uint8_t* record = bytes.data() + header.chapterOffset + i * kChapterSize;
+    record[0] = 'C';
+    const uint16_t start = 1;
+    std::memcpy(record + 0x50, &start, sizeof(start));
+    std::memcpy(record + 0x52, &start, sizeof(start));
+  }
+  Storage.setFile(kPath, std::move(bytes));
+  XtcParser parser;
+  ASSERT_EQ(parser.open(kPath), XtcError::OK);
+  HalFile::readCalls = 0;
+  EXPECT_FALSE(parser.hasLateChapterMetadata());
+  // chapterRecordArea reads two header fields; the probe reads at most its
+  // record cap instead of the whole oversized gap.
+  EXPECT_LE(HalFile::readCalls, XtcParser::kMaxChapterProbeRecords + 2);
 }
 
 }  // namespace

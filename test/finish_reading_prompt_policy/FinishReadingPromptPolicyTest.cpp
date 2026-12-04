@@ -109,6 +109,20 @@ TEST(FinishReadingPromptPolicyTest, DismissedLateStillSeesFivePercentBand) {
   EXPECT_EQ(evaluate(input), Decision::Fire5);
 }
 
+TEST(FinishReadingPromptPolicyTest, TwoItemSpineHasNoLateBoundary) {
+  for (int count : {0, 1, 2, -1}) {
+    EXPECT_FALSE(finish_prompt::hasUsableChapterBoundary(count)) << "count=" << count;
+  }
+  EXPECT_TRUE(finish_prompt::hasUsableChapterBoundary(3));
+  EXPECT_TRUE(finish_prompt::hasUsableChapterBoundary(20));
+
+  // A two-item spine cannot arm the late band even at page 0; the 1% fallback
+  // still owns the late trigger when chapter metadata is unusable.
+  const Input twoItems = at(50.0f, finish_prompt::hasUsableChapterBoundary(2), true);
+  EXPECT_FALSE(twoItems.hasChapterMetadata);
+  EXPECT_EQ(evaluate(twoItems), Decision::None);
+}
+
 TEST(FinishReadingPromptPolicyTest, CompletedBookNeverFires) {
   for (float progress = 0.0f; progress <= 100.0f; ++progress) {
     Input input = at(progress, true, true);

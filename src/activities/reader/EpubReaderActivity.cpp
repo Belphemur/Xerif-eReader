@@ -716,7 +716,7 @@ void EpubReaderActivity::maybePromptFinishReading() {
   // reader-owned: EPUB knows its spine, so entering the second-to-last item
   // (or beyond, before the final-section guard) arms the late band.
   const int spineCount = epub->getSpineItemsCount();
-  const bool hasChapters = spineCount >= 2;
+  const bool hasChapters = finish_prompt::hasUsableChapterBoundary(spineCount);
   const finish_prompt::Input input{.progressPercent = bookProgressPercent,
                                    .settingEnabled = SETTINGS.finishReadingPrompt != 0,
                                    .bookCompleted = stats.isCompleted,

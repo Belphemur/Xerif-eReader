@@ -9,6 +9,7 @@
 
 #include <HalStorage.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -78,10 +79,13 @@ class XtcParser {
   // Bounded chapter-boundary probe for the finish-reading prompt: caches only
   // the second-to-last chapter's start page, never chapter names or the full
   // table (which getChapters() lazily materialises for the chapter UI).
+  // An oversized chapter area is not scanned past this record limit.
+  static constexpr size_t kMaxChapterProbeRecords = 512;
   bool isInLastTwoChapters(uint32_t page);
-  // False when chapter metadata exists but fewer than two valid chapters:
-  // the finish policy must then use its 1% progress fallback.
-  bool hasTwoValidChapters();
+  // True only when the late band has usable metadata: at least three valid
+  // chapters and a second-to-last chapter starting after page 0. Otherwise
+  // the finish policy uses its 1% progress fallback.
+  bool hasLateChapterMetadata();
 
   // Error information
   XtcError getLastError() const { return m_lastError; }
@@ -100,7 +104,8 @@ class XtcParser {
   bool m_hasChapters;
   bool m_chaptersLoaded;
   bool m_lastTwoLoaded = false;
-  bool m_hasLastTwo = false;
+  bool m_hasLateBoundary = false;
+  uint16_t m_validChapterCount = 0;
   uint16_t m_secondLastChapterStart = 0;
   XtcError m_lastError;
 

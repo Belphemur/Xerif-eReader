@@ -41,4 +41,9 @@ enum class Decision {
 // "Mark as finished?" prompt), so the two prompts can never stack.
 Decision evaluate(const Input& input);
 
+// A two-item spine has no meaningful "last two chapters": its boundary would
+// be the first item (page 0), which would prompt on the first page turn.
+// Readers use the 1% progress fallback below three items.
+bool hasUsableChapterBoundary(int itemCount);
+
 }  // namespace finish_prompt

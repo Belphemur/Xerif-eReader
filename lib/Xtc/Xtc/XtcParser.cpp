@@ -90,7 +90,8 @@ XtcError XtcParser::open(const char* filepath) {
   m_hasChapters = (m_header.hasChapters == 1 && m_header.pageTableOffset >= sizeof(XtcHeader));
   m_chaptersLoaded = false;
   m_lastTwoLoaded = false;
-  m_hasLastTwo = false;
+  m_hasLateBoundary = false;
+  m_validChapterCount = 0;
   m_secondLastChapterStart = 0;
 
   // Close the source file to free its internal SdFat buffers.
@@ -107,7 +108,8 @@ void XtcParser::close() {
   m_isOpen = false;
   m_chaptersLoaded = false;
   m_lastTwoLoaded = false;
-  m_hasLastTwo = false;
+  m_hasLateBoundary = false;
+  m_validChapterCount = 0;
   m_secondLastChapterStart = 0;
   m_chapters.clear();
   m_title.clear();
@@ -386,23 +388,25 @@ XtcError XtcParser::readLastTwoChapterStarts() {
   if (!m_file.seek64(chapterOffset)) return XtcError::READ_ERROR;
 
   constexpr size_t chapterSize = 96;
+  // A malformed chapter gap must not turn a page turn into an unbounded SD
+  // scan. Without a terminator inside the cap the boundary is unusable.
+  const size_t scanCount = std::min(chapterCount, kMaxChapterProbeRecords);
   uint8_t chapterBuf[chapterSize];
   uint16_t recent[2]{};
   size_t valid = 0;
-  for (size_t i = 0; i < chapterCount; ++i) {
+  bool terminated = false;
+  for (size_t i = 0; i < scanCount; ++i) {
     if (m_file.read(chapterBuf, chapterSize) != chapterSize) return XtcError::READ_ERROR;
-    bool nameEmpty = true;
-    for (size_t b = 0; b < 80; ++b) {
-      if (chapterBuf[b] != 0) {
-        nameEmpty = false;
-        break;
-      }
-    }
     uint16_t startPage = 0;
     uint16_t endPage = 0;
     memcpy(&startPage, chapterBuf + 0x50, sizeof(startPage));
     memcpy(&endPage, chapterBuf + 0x52, sizeof(endPage));
-    if (nameEmpty && startPage == 0 && endPage == 0) break;
+    // readChapters() terminates on a NUL first name byte with zero page fields;
+    // nonzero bytes later in the name field do not make a chapter.
+    if (chapterBuf[0] == 0 && startPage == 0 && endPage == 0) {
+      terminated = true;
+      break;
+    }
 
     // Mirror readChapters() range validation without materialising names.
     if (startPage > 0) --startPage;
@@ -419,8 +423,10 @@ XtcError XtcParser::readLastTwoChapterStarts() {
     }
     ++valid;
   }
-  m_hasLastTwo = valid >= 2;
-  m_secondLastChapterStart = m_hasLastTwo ? recent[0] : 0;
+  m_validChapterCount = static_cast<uint16_t>(std::min<size_t>(valid, 65535u));
+  m_secondLastChapterStart = m_validChapterCount >= 2 ? recent[0] : 0;
+  const bool complete = terminated || scanCount == chapterCount;
+  m_hasLateBoundary = complete && m_validChapterCount >= 3 && m_secondLastChapterStart > 0;
   closeFile();
   return XtcError::OK;
 }
@@ -430,21 +436,26 @@ void XtcParser::ensureLastTwoLoaded() {
   const XtcError err = readLastTwoChapterStarts();
   if (err != XtcError::OK) {
     LOG_ERR("XTC", "Failed chapter-boundary probe: %s", errorToString(err));
-    m_hasLastTwo = false;
+    m_hasLateBoundary = false;
+    m_validChapterCount = 0;
+    m_secondLastChapterStart = 0;
   }
+  // Release the SD handle on every path: early returns inside the probe must
+  // not leave buffers held between reads during rendering.
+  closeFile();
   m_lastTwoLoaded = true;
 }
 
 bool XtcParser::isInLastTwoChapters(const uint32_t page) {
   if (!m_hasChapters) return false;
   ensureLastTwoLoaded();
-  return m_hasLastTwo && page >= m_secondLastChapterStart;
+  return m_hasLateBoundary && page >= m_secondLastChapterStart;
 }
 
-bool XtcParser::hasTwoValidChapters() {
+bool XtcParser::hasLateChapterMetadata() {
   if (!m_hasChapters) return false;
   ensureLastTwoLoaded();
-  return m_hasLastTwo;
+  return m_hasLateBoundary;
 }
 
 const std::vector<ChapterInfo>& XtcParser::getChapters() {
