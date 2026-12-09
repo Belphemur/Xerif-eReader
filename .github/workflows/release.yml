@@ -57,6 +57,8 @@ jobs:
           # picco release-CANDIDATE builds live in release_candidate.yml (which carries a proper pio_env); the legacy release_env/rc_env-only entry here lacked pio_env and broke the release build with UnknownEnvNamesError.
           - pio_env: onepage-gh_release
             device: onepage
+          - pio_env: ws397-gh_release
+            device: ws397
     steps:
       - uses: actions/checkout@v7
         with:
@@ -221,11 +223,12 @@ jobs:
           # Upstream parity check (hand-ported from the Picco sync): every device
           # in the matrix must have produced its xerif asset before a release is
           # cut — a silently missing device would otherwise ship half a release.
+          # WS397 joins the matrix with upstream #3386 (fork keeps xerif names).
           version="${GITHUB_REF_NAME#v}"
-          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco onepage; do
+          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco onepage ws397; do
             test -f "dist/xerif-${version}-${device}.bin"
           done
-          test "$(find dist -maxdepth 1 -type f -name 'xerif-*.bin' | wc -l)" -eq 9
+          test "$(find dist -maxdepth 1 -type f -name 'xerif-*.bin' | wc -l)" -eq 10
           test -s dist/LICENSE
           ls -la dist
           echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
@@ -256,6 +259,7 @@ jobs:
               "eego_a4": "eego_a4",
               "picco": "picco",
               "onepage": "onepage",
+              "ws397": "ws397",
           }
           version = os.environ["GITHUB_REF_NAME"].lstrip("v")
           # Sign one asset family (xerif). Only latest-generation firmware

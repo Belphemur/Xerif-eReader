@@ -40,6 +40,8 @@ add_library(crosspoint_test_common INTERFACE)
 target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
+  # Host-clean compile-time config header used by the image render paths.
+  ${REPO_ROOT}/lib/ImageOps/include
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -155,8 +157,10 @@ add_subdirectory(absolute_grayscale)
 add_subdirectory(book_font_loader)
 add_subdirectory(sd_card_cache_storage)
 add_subdirectory(gif_support)
+add_subdirectory(image_cache_replay)
 
 add_subdirectory(bmp_to_bmp)
+add_subdirectory(png_to_bmp)
 
 add_subdirectory(sd_card_font)
 add_subdirectory(psram_image_staging)
@@ -192,6 +196,9 @@ add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+  "CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_ops/run_image_ops.py)
 add_test(NAME translation_spacing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_translation_spacing.py)
 add_test(NAME TrustedTimeTimezone COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_trusted_time.py)
 add_test(NAME RemoteButtonInputIntegration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_remote_button_input.py)
