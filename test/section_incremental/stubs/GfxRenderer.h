@@ -48,6 +48,8 @@ class GfxRenderer {
   int resolveFontFamily(uint32_t, float) const { return 0; }
   int getSpaceAdvance(int, uint32_t, uint32_t, EpdFontFamily::Style) const { return 4; }
   bool isSdCardFont(int) const { return false; }
+  // Upstream #4738 small-caps companion font: the fixture has no variant fonts.
+  int smallCapsFontId(int) const { return 0; }
   void ensureSdCardFontReady(int, const char*, uint8_t) const {}
   void ensureSdCardFontReady(int, const char* const*, const size_t*, size_t, bool, bool, uint8_t,
                              bool includeSmallCaps = false) const {}

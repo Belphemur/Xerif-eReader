@@ -130,7 +130,8 @@ inline uint32_t utf8ToLower(const uint32_t cp) {
     // Latin Extended-A pairs: uppercase on even codepoints, except the two odd-aligned runs.
     if (cp == 0x130 || cp == 0x131 || cp == 0x138 || cp == 0x149 || cp == 0x17F) return cp;
     if (cp == 0x178) return 0xFF;
-    const bool oddAligned = (cp >= 0x139 && cp <= 0x148) || (cp >= 0x179 && cp <= 0x17E);
+    // 0x17F was returned above, so cp >= 0x179 already implies cp <= 0x17E.
+    const bool oddAligned = (cp >= 0x139 && cp <= 0x148) || cp >= 0x179;
     return (cp % 2 == (oddAligned ? 1u : 0u)) ? cp + 1 : cp;
   }
   if (cp == 0x1A0 || cp == 0x1AF) return cp + 1;  // Vietnamese horn letters
@@ -147,6 +148,7 @@ inline uint32_t utf8ToLower(const uint32_t cp) {
   if (cp >= 0x391 && cp <= 0x3AB) return cp == 0x3A2 ? cp : cp + 0x20;  // Greek
   if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;                     // Cyrillic
   if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+  if (cp == 0x490) return 0x491;  // Ukrainian Ghe
   return cp;
 }
 

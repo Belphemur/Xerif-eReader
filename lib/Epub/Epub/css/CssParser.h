@@ -32,6 +32,9 @@
  *   - @import and other at-rules
  */
 // Hashed identity of an open element, used to match descendant/child selectors.
+// Pseudo-element rules resolveStyle can look up in place of the element's own.
+enum class CssPseudo : uint8_t { None, FirstLetter, FirstLine };
+
 struct CssAncestor {
   static constexpr uint8_t MAX_CLASSES = 4;  // classes past the fourth are not matchable
   uint32_t tagHash = 0;
@@ -73,7 +76,7 @@ class CssParser {
   using FontFaceVector = std::vector<CssFontFace, ReservedPoolAllocator<CssFontFace>>;
 
   // Bump when CSS cache format or rules change; section caches are invalidated when this changes
-  static constexpr uint8_t CSS_CACHE_VERSION = 21;
+  static constexpr uint8_t CSS_CACHE_VERSION = 22;
 
   explicit CssParser(std::string cachePath) : cachePath(std::move(cachePath)) {}
   ~CssParser() = default;
@@ -122,15 +125,15 @@ class CssParser {
    * @param classAttr The class attribute value (may contain multiple space-separated classes)
    * @param idAttr The id attribute value (may be empty)
    * @param ancestors Open ancestors, outermost first; the last entry is the direct parent
-   * @param firstLetter Resolve the element's ::first-letter rules instead of its own
+   * @param pseudo Resolve the element's ::first-letter or ::first-line rules instead of its own
    * @return Combined style with all applicable rules merged
    */
   [[nodiscard]] CssStyle resolveStyle(std::string_view tagName, std::string_view classAttr,
                                       std::string_view idAttr = {}, const CssAncestor* ancestors = nullptr,
-                                      size_t ancestorCount = 0, bool firstLetter = false) const;
+                                      size_t ancestorCount = 0, CssPseudo pseudo = CssPseudo::None) const;
 
-  /** True when any ::first-letter rule is stored, so callers can skip that lookup. */
-  [[nodiscard]] bool hasFirstLetterRules() const { return hasFirstLetterRules_; }
+  /** True when any ::first-letter or ::first-line rule is stored, so callers can skip that lookup. */
+  [[nodiscard]] bool hasPseudoElementRules() const { return hasPseudoElementRules_; }
 
   [[nodiscard]] static CssAncestor makeAncestor(std::string_view tagName, std::string_view classAttr,
                                                 std::string_view idAttr);
@@ -163,7 +166,7 @@ class CssParser {
     selectorPoolSize_ = selectorPoolCapacity_ = 0;
     styleCount_ = styleCapacity_ = 0;
     ruleGrowthStopped_ = false;
-    hasIdRules_ = hasCompoundRules_ = hasContextualRules_ = hasFirstLetterRules_ = false;
+    hasIdRules_ = hasCompoundRules_ = hasContextualRules_ = hasPseudoElementRules_ = false;
     fontFaces_.clear();
   }
 
@@ -297,7 +300,7 @@ class CssParser {
   bool hasIdRules_ = false;
   bool hasCompoundRules_ = false;
   bool hasContextualRules_ = false;
-  bool hasFirstLetterRules_ = false;
+  bool hasPseudoElementRules_ = false;
 
   std::string cachePath;
   FontFaceVector fontFaces_;
