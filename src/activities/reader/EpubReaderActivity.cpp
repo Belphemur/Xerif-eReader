@@ -3134,7 +3134,7 @@ EpubReaderActivity::ContentMargins EpubReaderActivity::assignBuildViewport() {
   } else {
     // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
     const int statusLane = SETTINGS.statusBarSpec().textLaneVisible(true)
-                               ? std::max(0, statusBarHeight - BoardConfig::ACTIVE.statusBarOffsetY)
+                               ? std::max(0, statusBarHeight - UITheme::getStatusBarOffsetY(renderer))
                                : statusBarHeight;
     margins.bottom += SETTINGS.screenMargin + statusLane;
   }

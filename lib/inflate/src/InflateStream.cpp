@@ -71,7 +71,8 @@ bool InflateStream::init(const bool streaming) {
   fill = nullptr;
   fillCtx = nullptr;
   inputExhausted = false;
-  zlibWrapped = false;
+  framingFlags = 0;
+  skipAdlerVerification = false;
   finished = false;
   oneShotStart = nullptr;
   return true;
@@ -98,6 +99,11 @@ void InflateStream::setSource(const uint8_t* src, const size_t len) {
 void InflateStream::setFill(const FillFn fn, void* ctx) {
   fill = fn;
   fillCtx = ctx;
+}
+
+void InflateStream::setZlibWrapped(const Adler32 checksum) {
+  framingFlags = TINFL_FLAG_PARSE_ZLIB_HEADER;
+  skipAdlerVerification = (checksum == Adler32::Skip);
 }
 
 InflateStream::Status InflateStream::readAtMost(uint8_t* dest, const size_t maxLen, size_t* produced) {
@@ -129,8 +135,11 @@ InflateStream::Status InflateStream::readAtMost(uint8_t* dest, const size_t maxL
       if (inAvail == 0) inputExhausted = true;
     }
 
-    const uint32_t flags = (zlibWrapped ? TINFL_FLAG_PARSE_ZLIB_HEADER : 0) |
-                           (inputExhausted ? 0 : TINFL_FLAG_HAS_MORE_INPUT) |
+    // Upstream #4734 Skip mode also refuses a truncated zlib trailer. The SDK's
+    // older tinfl zero-pads a read past the input end; keeping HAS_MORE_INPUT set
+    // makes it report NEEDS_MORE_INPUT instead, which the loop turns into Error.
+    const bool moreInput = !inputExhausted || skipAdlerVerification;
+    const uint32_t flags = framingFlags | (moreInput ? TINFL_FLAG_HAS_MORE_INPUT : 0) |
                            (streaming ? 0 : TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
 
     size_t inBytes = inAvail;
@@ -157,6 +166,14 @@ InflateStream::Status InflateStream::readAtMost(uint8_t* dest, const size_t maxL
 
     if (status == TINFL_STATUS_DONE) {
       finished = true;  // drain any pending window bytes on the next pass
+      continue;
+    }
+    if (status == TINFL_STATUS_ADLER32_MISMATCH && skipAdlerVerification) {
+      // Upstream #4734 skips trailer verification for cover PNGs. The SDK's
+      // tinfl parses/consumes the trailer and reports a bad adler as a
+      // negative status; accept it here so the decompressed rows are kept.
+      status = TINFL_STATUS_DONE;
+      finished = true;
       continue;
     }
     if (status < TINFL_STATUS_DONE) return Status::Error;  // corrupt stream / adler mismatch

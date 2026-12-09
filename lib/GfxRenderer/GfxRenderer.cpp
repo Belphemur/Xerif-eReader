@@ -155,6 +155,7 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, cons
     }
   }
 #endif  // !CROSSPOINT_TTF_READER
+  if (!fontData->bitmap) return nullptr;
   return &fontData->bitmap[glyph->dataOffset];
 }
 
@@ -328,6 +329,22 @@ void GfxRenderer::insertFont(const int fontId, EpdFontFamily font) {
   auto result = fontMap.insert({fontId, font});
   if (!result.second) {
     LOG_ERR("GFX", "Font ID %d already registered, ignoring duplicate", fontId);
+  }
+  relinkGlyphFallbacks();
+}
+
+void GfxRenderer::setGlyphFallbackFont(const int fontId, const int fallbackFontId) {
+  glyphFallbackIds_[fontId] = fallbackFontId;
+  relinkGlyphFallbacks();
+}
+
+void GfxRenderer::relinkGlyphFallbacks() {
+  for (const auto& [fontId, fallbackId] : glyphFallbackIds_) {
+    const auto font = fontMap.find(fontId);
+    if (font == fontMap.end()) continue;
+    const auto fallback = fontMap.find(fallbackId);
+    font->second.setGlyphFallback(fallback != fontMap.end() && fallbackId != fontId ? &fallback->second : nullptr,
+                                  /*omitMissing=*/false);
   }
 }
 

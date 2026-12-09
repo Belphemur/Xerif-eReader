@@ -112,6 +112,8 @@ class GfxRenderer {
   // appears at the same point size as the surrounding UI text. Populated by the
   // app-level SD font setup when an SD family is loaded. See resolveTextFontId().
   std::map<int, int> fallbackFontMap_;
+  std::map<int, int> glyphFallbackIds_;  // see setGlyphFallbackFont
+  void relinkGlyphFallbacks();
   FontVariantProvider fontVariantProvider_;
 
   // If `text` contains a CJK codepoint that `fontId` cannot render and `fontId`
@@ -166,13 +168,21 @@ class GfxRenderer {
   // geometry for its output to match the foreground's.
   bool beginWithScratch(uint8_t* buf, int width, int height, int bytesPerRow);
   void insertFont(int fontId, EpdFontFamily font);
-  // Clears both the flash-font map and any SD-font registration for fontId.
+  // Clears the flash-font map, any SD-font registration and the glyph fallback
+  // registered for fontId.
   // Coupled to avoid dangling SdCardFont* in sdCardFonts_ when callers free
   // the underlying SdCardFont and forget the SD-side unregister.
   void removeFont(int fontId) {
     fontMap.erase(fontId);
     sdCardFonts_.erase(fontId);
+    glyphFallbackIds_.erase(fontId);
+    relinkGlyphFallbacks();
   }
+  // fontId draws the glyphs it lacks from fallbackFontId, one glyph at a time.
+  // Held by id: the link is remade whenever either font is inserted or removed,
+  // so an SD font that is unloaded and reloaded never leaves a dangling pointer.
+  // Removing fontId itself drops its registration; register again after reinserting it.
+  void setGlyphFallbackFont(int fontId, int fallbackFontId);
   void setFontCacheManager(FontCacheManager* m) { fontCacheManager_ = m; }
   FontCacheManager* getFontCacheManager() const { return fontCacheManager_; }
   // Batch-prewarm CJK fallback glyphs for a screenful of static strings in ONE

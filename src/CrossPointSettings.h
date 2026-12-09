@@ -598,6 +598,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // longer, on top of the fork's constant.
   uint16_t getPowerButtonDuration() const { return POWER_BUTTON_HOLD_MS + (BoardConfig::isEegoA4() ? 400 : 0); }
   int getReaderFontId() const;
+  // The reader font nearest pointSize (an SD family has one size).
+  int getReaderFontId(uint8_t pointSize) const;
 
   // Drop the SD font selection and fall back to the built-in family. The reader
   // point size comes back into BUILTIN_READER_POINT_SIZES with it, since that is
