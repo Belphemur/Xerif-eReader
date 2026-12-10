@@ -100,6 +100,7 @@ class HalFile : public Print {
     return end > 0 ? static_cast<size_t>(end) : 0;
   }
   size_t fileSize() const { return size(); }
+  uint64_t fileSize64() const { return size(); }
 
  private:
   std::FILE* file_ = nullptr;
