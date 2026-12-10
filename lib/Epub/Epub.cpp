@@ -20,12 +20,18 @@
 #include <string_view>
 #include <vector>
 
+#include "CachePath.h"
 #include "CoverCache.h"
 #include "Epub/ImageStaging.h"
 #include "Epub/parsers/ContainerParser.h"
 #include "Epub/parsers/ContentOpfParser.h"
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
+
+std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
+                                const std::string& identitySourcePath) {
+  return makeEpubCachePath(filepath, cacheDir, identitySourcePath);
+}
 
 // Stream chunk size for readItemContentsToStream. On PSRAM boards (excluding X4C,
 // whose JPEG/CSS heap thresholds leave no headroom) use 8192 B to reduce inflate
@@ -37,7 +43,7 @@ constexpr size_t kStreamChunkSize = 1024;
 #endif
 
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
-  cachePath = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(this->filepath));
+  cachePath = makeCachePath(this->filepath, cacheDir, this->filepath);
 }
 
 bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) const {

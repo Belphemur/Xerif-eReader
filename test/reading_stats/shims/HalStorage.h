@@ -18,6 +18,7 @@ class HalFile {
   struct Blob {
     std::vector<uint8_t> bytes;
     size_t pos = 0;
+    uint32_t mtime = 0;
   };
 
   HalFile() = default;
@@ -46,6 +47,8 @@ class HalFile {
   }
 
   size_t fileSize() const { return blob_ ? blob_->bytes.size() : 0; }
+  uint64_t fileSize64() const { return fileSize(); }
+  uint32_t modificationTime() const { return blob_ ? blob_->mtime : 0; }
   size_t position() const { return blob_ ? blob_->pos : 0; }
   bool seekSet(size_t offset) {
     if (!blob_) return false;
@@ -101,6 +104,12 @@ class HalStorage {
     return true;
   }
 
+  // Read-only handle used by the shared EPUB cache-key helper.
+  HalFile open(const char* path) {
+    HalFile file;
+    return openFileForRead("CACHE", path, file) ? file : HalFile{};
+  }
+
   bool exists(const std::string& path) { return files_.count(path) != 0; }
 
   bool remove(const std::string& path) {
@@ -142,6 +151,7 @@ class HalStorage {
     failRenameTo_ = std::move(to);
   }
   void clear() { files_.clear(); }
+  void setModificationTime(const std::string& path, uint32_t mtime) { files_[path].mtime = mtime; }
 
   static HalStorage& getInstance() {
     static HalStorage instance;

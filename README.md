@@ -514,7 +514,7 @@ Subsequent loads are served from the cache. This cache directory exists at
 
 ```text
 .crosspoint/
-├── epub_<hash>/         # one directory per book, named by content hash
+├── epub_<hash>_<size>_<mtime>/ # one directory per book path and source identity
 │   ├── progress.bin     # reading position (chapter, page, etc.)
 │   ├── cover.bmp        # generated cover image
 │   ├── book.bin         # metadata: title, author, spine, TOC
@@ -536,6 +536,17 @@ Removing `/.crosspoint` clears all cached metadata and forces a full regeneratio
 next open. Book deletes, overwrites, and moves done through the firmware or web UI
 clear or re-key matching caches; manual SD-card edits may leave stale cache directories
 behind.
+
+CrossPoint 2.0.0 stores bookmarks and clippings outside the book cache, so they stay
+available after an upgrade. CrossPoint cannot tell which file created an older
+`epub_<hash>` cache. It rebuilds the cache without restoring the old reading position.
+Replacing a book outside CrossPoint selects a new cache when the file size or
+modification time changes.
+
+To remove old caches, use **Clear Reading Cache** in reader settings. This clears all
+saved reading positions, but keeps bookmarks and clippings. Do not delete `/.crosspoint`
+to clear the cache: that folder also holds bookmarks, clippings, and device settings, so
+deleting it clears far more than book metadata.
 
 For more details on the internal file structures, see the
 [file formats document](./docs/file-formats.md).

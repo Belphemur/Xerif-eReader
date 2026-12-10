@@ -1,3 +1,4 @@
+#include <Epub/CachePath.h>
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -5,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "BookCachePath.h"
 #include "BookReadingStats.h"
 #include "FinishedBooksIndex.h"
 #include "GlobalReadingStats.h"
@@ -1071,10 +1073,14 @@ TEST_F(ReadingStatsBinaryStoreTest, FinishedBooksRecoversCompletedRecentBooks) {
                                              {"/books/xtc.xtc", "Xtc", "Xtc Author"},
                                              {"/books/plain.txt", "Plain", "Plain Author"}});
 
+  HalFile source;
+  ASSERT_TRUE(Storage.openFileForWrite("TEST", "/books/epub.epub", source));
+  source.write("epub", 4);
+
   BookReadingStats epubStats;
   epubStats.isCompleted = true;
   epubStats.totalReadingSeconds = 111;
-  epubStats.save("/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}("/books/epub.epub")));
+  epubStats.save(cachePathForBookPath("/books/epub.epub"));
   BookReadingStats xtcStats;
   xtcStats.isCompleted = true;
   xtcStats.totalReadingSeconds = 222;
@@ -1084,6 +1090,23 @@ TEST_F(ReadingStatsBinaryStoreTest, FinishedBooksRecoversCompletedRecentBooks) {
   ASSERT_EQ(entries.size(), 2u);
   EXPECT_EQ(entries[0].title, "Epub");
   EXPECT_EQ(entries[1].title, "Xtc");
+}
+
+TEST_F(ReadingStatsBinaryStoreTest, EpubCachePathTracksSourceIdentity) {
+  HalFile source;
+  ASSERT_TRUE(Storage.openFileForWrite("TEST", "/books/a.epub", source));
+  source.write("one", 3);
+  const std::string initial = cachePathForBookPath("/books/a.epub");
+  EXPECT_EQ(initial, makeEpubCachePath("/books/a.epub", "/.crosspoint", "/books/a.epub"));
+
+  Storage.setModificationTime("/books/a.epub", 7);
+  EXPECT_NE(initial, cachePathForBookPath("/books/a.epub"));
+
+  Storage.setModificationTime("/books/a.epub", 0);
+  HalFile grown;
+  ASSERT_TRUE(Storage.openFileForWrite("TEST", "/books/a.epub", grown));
+  grown.write("longer", 6);
+  EXPECT_NE(initial, cachePathForBookPath("/books/a.epub"));
 }
 
 TEST_F(ReadingStatsBinaryStoreTest, FinishedBooksMigratesPath) {
