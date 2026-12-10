@@ -31,6 +31,31 @@ TwoWire& rtcProbeWire() {
 #endif  // ENABLE_SERIAL_LOG && LOG_LEVEL >= 2
 }  // namespace
 
+namespace {
+bool isValidCalendarDate(uint16_t year, uint8_t month, uint8_t day) {
+  if (year < 2000 || year > 2099) return false;
+  if (month < 1 || month > 12) return false;
+  static constexpr uint8_t daysInMonth[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  uint8_t maxDay = daysInMonth[month - 1];
+  if (month == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) maxDay = 29;
+  return day >= 1 && day <= maxDay;
+}
+
+// UTC calendar date -> Unix epoch, no timezone involvement (newlib has no
+// timegm). Days-from-civil per Howard Hinnant's algorithm. From upstream #4768.
+time_t epochFromUtc(const Rtc::DateTime& dt) {
+  int y = dt.year;
+  const int m = dt.month;
+  y -= m <= 2;
+  const int era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = static_cast<unsigned>(y - era * 400);
+  const unsigned doy = (153u * static_cast<unsigned>(m + (m > 2 ? -3 : 9)) + 2u) / 5u + dt.day - 1u;
+  const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+  const long days = static_cast<long>(era) * 146097L + static_cast<long>(doe) - 719468L;
+  return static_cast<time_t>(days) * 86400 + dt.hour * 3600L + dt.minute * 60L + dt.second;
+}
+}  // namespace
+
 void HalClock::logRawRegisters(const char* tag) {
 #if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
   const auto& s = BoardConfig::ACTIVE.sensors;
@@ -185,21 +210,36 @@ bool HalClock::getTime(uint8_t& hour, uint8_t& minute) const {
   _cachedMinute = dt.minute;
   _lastPollMs = now;
   _hasCachedTime = true;
+  // The UTC cache must obey the same calendar validation as getDateTime():
+  // a POR-zeroed or corrupt chip is not a clock reading.
+  if (isValidCalendarDate(dt.year, dt.month, dt.day)) {
+    _cachedUtc = epochFromUtc(dt);
+    _lastReadMs = now;
+  }
   hour = _cachedHour;
   minute = _cachedMinute;
   return true;
 }
 
-namespace {
-bool isValidCalendarDate(uint16_t year, uint8_t month, uint8_t day) {
-  if (year < 2000 || year > 2099) return false;
-  if (month < 1 || month > 12) return false;
-  static constexpr uint8_t daysInMonth[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  uint8_t maxDay = daysInMonth[month - 1];
-  if (month == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) maxDay = 29;
-  return day >= 1 && day <= maxDay;
+bool HalClock::cachedUtc(time_t& out) const {
+  // The fork's validated 10 s read cache is the UTC cache; reusing it keeps the
+  // I2C bus quiet under the power governor and refuses a date getDateTime()
+  // would reject, instead of inventing an epoch from garbage registers.
+  uint16_t year = 0;
+  uint8_t month = 0, day = 0, hour = 0, minute = 0;
+  if (!getDateTime(year, month, day, hour, minute) || !_hasCachedDate) return false;
+  out = _cachedUtc;
+  return true;
 }
-}  // namespace
+
+bool HalClock::utcNow(time_t& out) const {
+  time_t cached;
+  if (!cachedUtc(cached)) return false;
+  const unsigned long age = millis() - _lastReadMs;
+  if (age >= 3 * CLOCK_POLL_MS) return false;
+  out = cached + static_cast<time_t>(age / 1000);
+  return true;
+}
 
 bool HalClock::getDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute) const {
   if (!_available) return false;
@@ -241,6 +281,8 @@ bool HalClock::getDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t
     _cachedMonth = dt.month;
     _cachedDay = dt.day;
     _hasCachedDate = true;
+    _cachedUtc = epochFromUtc(dt);
+    _lastReadMs = now;
 
     year = _cachedYear;
     month = _cachedMonth;
@@ -320,6 +362,8 @@ bool HalClock::syncFromNTP() {
         // Read back what actually landed, rather than trusting the struct we
         // handed over: a truncated or rejected burst shows up here immediately.
         logRawRegisters("postSet");
+        _cachedUtc = epochFromUtc(dt);  // the chip now holds this reading
+        _lastReadMs = millis();
         _lastPollMs = 0;
         _cachedHour = dt.hour;
         _cachedMinute = dt.minute;

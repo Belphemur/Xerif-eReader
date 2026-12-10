@@ -16,7 +16,9 @@ class HalClock {
   mutable uint8_t _cachedMonth = 1;
   mutable uint8_t _cachedDay = 1;
   mutable bool _hasCachedDate = false;
+  mutable time_t _cachedUtc = 0;  // UTC epoch of the last validated chip reading
   mutable unsigned long _lastPollMs = 0;
+  mutable unsigned long _lastReadMs = 0;  // millis() of the last successful chip read
 
   static constexpr unsigned long CLOCK_POLL_MS = 10000;  // 10 seconds
 
@@ -36,12 +38,22 @@ class HalClock {
   // _sdkRtc.set() so a truncated or rejected burst shows up immediately.
   void logRawRegisters(const char* tag);
 
+  // The cached UTC epoch from a validated chip reading, on the same 10 s poll
+  // budget as the status bar clock. No extra I2C traffic: getDateTime() is the
+  // single reader that refreshes it.
+  bool cachedUtc(time_t& out) const;
+
  public:
   // Call after BoardConfig has selected the active device.
   void begin();
 
   // True if an RTC is present on this device
   bool isAvailable() const { return _available; }
+
+  // Current UTC epoch from the RTC, the clock the status bar shows, advanced by the time since
+  // the last successful chip read. Returns false if RTC is not available or no read has
+  // succeeded for a few polls, so a failing chip is not taken for a stopped clock.
+  bool utcNow(time_t& out) const;
 
   // Get current hour (0-23) and minute (0-59).
   // Returns false if RTC is not available.
