@@ -96,10 +96,9 @@ jobs:
           python-version: '3.14'
 
       - name: Install clang-format-21
+        # Ubuntu 26.04 ships LLVM 21; llvm.sh pulls a conflicting clangd-21
+        # build from apt.llvm.org and fails dependency resolution.
         run: |
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 21
           sudo apt-get update
           sudo apt-get install -y clang-format-21
 
