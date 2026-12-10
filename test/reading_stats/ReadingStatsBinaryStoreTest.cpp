@@ -1,4 +1,3 @@
-#include <Epub/CachePath.h>
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -6,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../../../lib/Epub/CachePath.h"
 #include "BookCachePath.h"
 #include "BookReadingStats.h"
 #include "FinishedBooksIndex.h"
