@@ -9,6 +9,7 @@
 
 #include "ProgressManager.h"
 #include "activities/reader/ProgressRecord.h"
+#include "lib/Epub/CachePath.h"
 
 // Test-controllable wall clock (defined in stubs/Stubs.cpp).
 extern unsigned long testClockMs;
@@ -28,6 +29,28 @@ ProgressRecord decodeDiskRecord(const std::string& bytes) {
   ProgressRecord rec;
   (void)progress_record::decode(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), rec);
   return rec;
+}
+
+std::string encodedRecord(const bool hasOffset, const bool hasGeneration, const uint16_t spine, const uint16_t page,
+                          const uint16_t count, const uint32_t offset, const uint32_t charOffset,
+                          const uint32_t generation) {
+  uint8_t buf[progress_record::kSizeGeneration];
+  const size_t n = progress_record::encode(hasOffset, hasGeneration, spine, page, count, offset, charOffset, generation,
+                                           buf, sizeof(buf));
+  return std::string(reinterpret_cast<const char*>(buf), n);
+}
+
+// The migration probe derives the old directory from the book path; tests use
+// the same helper so a drifted legacy scheme fails here before device testing.
+const std::string kBookPath = "/books/a.epub";
+const std::string kCacheDir = "/cache";
+const std::string kLegacyDir = makeLegacyEpubCachePath(kBookPath, kCacheDir);
+const std::string kNewDir = "/cache/epub_newsize_newmtime";
+
+void seedLegacyDir(const std::string& record) {
+  Storage.files.clear();
+  Storage.mkdir(kLegacyDir.c_str());
+  Storage.files[kLegacyDir + "/progress.bin"] = record;
 }
 
 }  // namespace
@@ -248,4 +271,103 @@ TEST_F(ProgressManagerTest, ReplaceFileFatOExclSemantics) {
   EXPECT_FALSE(Storage.replaceFile("/a/record.bin.tmp", "/a/record.bin"));
   EXPECT_EQ(Storage.files.count("/a/record.bin"), 0u);
   EXPECT_EQ(Storage.files.count("/a/record.bin.tmp"), 1u);
+}
+
+// ── Cache-key migration (design D1) ────────────────────────────────────────
+
+// Migration runs before the reader opens progress, so it may be the first
+// manager user in a fresh process: begin() must not depend on another suite.
+class ProgressMigrationTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    Storage.files.clear();
+    Storage.failWriteCount = 0;
+    Storage.failReplaceCount = 0;
+    testClockMs = 0;
+    progressManager.begin();
+  }
+};
+
+TEST_F(ProgressMigrationTest, TenByteRecordRestoresAndCarriesCacheTree) {
+  const std::string legacyRecord = encodedRecord(/*hasOffset=*/true, /*hasGeneration=*/false, 3, 7, 40, 1234, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.mkdir((kLegacyDir + "/sections").c_str());
+  Storage.files[kLegacyDir + "/sections/0.bin"] = "section-cache";
+  Storage.files[kLegacyDir + "/progress.bin.tmp"] = "stale staging file";
+
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+
+  // Position is the LAST publication: the new record is byte-identical to the
+  // legacy shape, and the legacy directory stays untouched as the retry source.
+  EXPECT_EQ(Storage.files.at(kNewDir + "/progress.bin"), legacyRecord);
+  EXPECT_EQ(Storage.files.at(kLegacyDir + "/progress.bin"), legacyRecord);
+  EXPECT_EQ(Storage.files.at(kNewDir + "/sections/0.bin"), "section-cache");
+  EXPECT_EQ(Storage.files.count(kNewDir + "/progress.bin.tmp"), 0u);
+  EXPECT_EQ(Storage.files.count(kNewDir + "/progress.bin.tmp.tmp"), 0u);
+
+  uint16_t spine = 0, page = 0, count = 0;
+  uint32_t offset = 0;
+  ASSERT_TRUE(progressManager.openBook(kNewDir.c_str(), spine, page, count, offset));
+  EXPECT_EQ(spine, 3u);
+  EXPECT_EQ(page, 7u);
+  EXPECT_EQ(count, 40u);
+  EXPECT_EQ(offset, 1234u);
+
+  // The new record is the migration marker; a second open never re-copies.
+  EXPECT_FALSE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+}
+
+TEST_F(ProgressMigrationTest, SixteenByteGenerationShapeSurvivesVerbatim) {
+  const std::string legacyRecord = encodedRecord(/*hasOffset=*/false, /*hasGeneration=*/true, 2, 9, 30, 0, 4321, 77);
+  seedLegacyDir(legacyRecord);
+
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+  const auto& bytes = Storage.files.at(kNewDir + "/progress.bin");
+  ASSERT_EQ(bytes.size(), progress_record::kSizeGeneration);
+  EXPECT_EQ(bytes, legacyRecord);
+  const ProgressRecord rec = decodeDiskRecord(bytes);
+  EXPECT_TRUE(rec.hasGeneration);
+  EXPECT_EQ(rec.charOffset, 4321u);
+  EXPECT_EQ(rec.generation, 77u);
+  // The base triple still restores through the normal open even when the
+  // generation anchor is consumed by the TTF funnel.
+  uint16_t spine = 0, page = 0, count = 0;
+  uint32_t offset = 0;
+  ASSERT_TRUE(progressManager.openBook(kNewDir.c_str(), spine, page, count, offset));
+  EXPECT_EQ(spine, 2u);
+  EXPECT_EQ(page, 9u);
+  EXPECT_FALSE(rec.hasOffset);  // charOffset must never be treated as a text offset
+}
+
+TEST_F(ProgressMigrationTest, WriteFailureLeavesRetryPossible) {
+  const std::string legacyRecord = encodedRecord(false, false, 5, 11, 20, 0, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.failWriteCount = 1;
+
+  EXPECT_FALSE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+  EXPECT_EQ(Storage.files.count(kNewDir + "/progress.bin"), 0u);
+  EXPECT_EQ(Storage.files.at(kLegacyDir + "/progress.bin"), legacyRecord);
+
+  Storage.failWriteCount = 0;
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+  uint16_t spine = 0, page = 0, count = 0;
+  uint32_t offset = 0;
+  ASSERT_TRUE(progressManager.openBook(kNewDir.c_str(), spine, page, count, offset));
+  EXPECT_EQ(spine, 5u);
+  EXPECT_EQ(page, 11u);
+}
+
+TEST_F(ProgressMigrationTest, PartialTreeDoesNotOverwriteExistingFiles) {
+  const std::string legacyRecord = encodedRecord(false, false, 1, 2, 20, 0, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.mkdir((kLegacyDir + "/sections").c_str());
+  Storage.files[kLegacyDir + "/sections/1.bin"] = "from-legacy";
+  Storage.mkdir(kNewDir.c_str());
+  Storage.files[kNewDir + "/book.bin"] = "newer-local-cache";
+  Storage.files[kLegacyDir + "/book.bin"] = "older-legacy-cache";
+
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+  EXPECT_EQ(Storage.files.at(kNewDir + "/book.bin"), "newer-local-cache");
+  EXPECT_EQ(Storage.files.at(kNewDir + "/sections/1.bin"), "from-legacy");
+  EXPECT_EQ(Storage.files.at(kNewDir + "/progress.bin"), legacyRecord);
 }

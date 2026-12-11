@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <optional>
+
 #include "src/activities/reader/ChapterPosition.h"
 
 // The reader menu header and the go-to-percent seed read a ChapterPosition
@@ -40,3 +42,26 @@ TEST(ChapterPositionTest, EvaluatesAtCompileTime) {
   static_assert(ChapterPosition{10, 48}.hasTotal());
   static_assert(!ChapterPosition{10, 0}.hasTotal());
 }
+
+// Toolbar chapter paging: only the at-page-0 edge changes. Backwards uses
+// the target chapter's cached last page when available; forwards stays at 0.
+TEST(ChapterBoundaryTest, PreviousAtChapterStartLandsOnCachedLastPage) {
+  const auto landing = chapter_boundary::previousChapterLanding(0, std::optional<uint16_t>{40});
+  EXPECT_TRUE(landing.fromEnd);
+  EXPECT_EQ(landing.pageIndex, 39);
+}
+
+TEST(ChapterBoundaryTest, PreviousAtChapterStartWithoutCacheStaysNonBlocking) {
+  const auto landing = chapter_boundary::previousChapterLanding(0, std::nullopt);
+  EXPECT_TRUE(landing.fromEnd);
+  EXPECT_EQ(landing.pageIndex, 0);
+  EXPECT_EQ(chapter_boundary::previousChapterLanding(0, std::optional<uint16_t>{0}).pageIndex, 0);
+}
+
+TEST(ChapterBoundaryTest, PreviousMidChapterKeepsChapterStartScrub) {
+  const auto landing = chapter_boundary::previousChapterLanding(7, std::optional<uint16_t>{40});
+  EXPECT_FALSE(landing.fromEnd);
+  EXPECT_EQ(landing.pageIndex, 0);
+}
+
+TEST(ChapterBoundaryTest, NextAtChapterEndKeepsChapterStart) { EXPECT_EQ(chapter_boundary::nextChapterLanding(), 0); }
