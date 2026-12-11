@@ -18,7 +18,8 @@ struct Line {
 };
 
 // Fixture metrics (stub renderer): every glyph is 8 px wide and a space is 4 px.
-std::vector<Line> layout(const std::vector<const char*>& words, const bool hyphenation, const uint16_t width) {
+std::vector<Line> layout(const std::vector<const char*>& words, const bool hyphenation, const uint16_t width,
+                         const uint8_t wordSpacingPercent = 100) {
   GfxRenderer renderer;
   BlockStyle style;
   style.alignment = CssTextAlign::Justify;
@@ -26,13 +27,16 @@ std::vector<Line> layout(const std::vector<const char*>& words, const bool hyphe
   ParsedText text(hyphenation, false, style, 0);
   for (const char* word : words) text.addWord(word, EpdFontFamily::REGULAR);
   std::vector<Line> lines;
-  text.layoutAndExtractLines(renderer, 0, width, [&](std::unique_ptr<TextBlock> block, auto) {
-    auto& line = lines.emplace_back();
-    for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      line.words.emplace_back(block->wordText(i));
-      line.xpos.push_back(block->wordXpos(i));
-    }
-  });
+  text.layoutAndExtractLines(
+      renderer, 0, width,
+      [&](std::unique_ptr<TextBlock> block, auto) {
+        auto& line = lines.emplace_back();
+        for (uint16_t i = 0; i < block->wordCount(); ++i) {
+          line.words.emplace_back(block->wordText(i));
+          line.xpos.push_back(block->wordXpos(i));
+        }
+      },
+      true, 0, wordSpacingPercent);
   return lines;
 }
 
@@ -44,6 +48,50 @@ std::vector<std::vector<std::string>> wordsOf(const std::vector<Line>& lines) {
 }
 
 }  // namespace
+
+TEST(JustifyStretch, SparseNonLastLinesStayRagged) {
+  {
+    const auto lines = layout({"aaaa", "aaaa", "tail"}, false, 80);
+    ASSERT_EQ(lines.size(), 2u);
+    ASSERT_EQ(lines[0].words.size(), 2u);
+    // Two 32 px words and one 4 px space: the 12 px spare stays at the right edge.
+    EXPECT_EQ(lines[0].xpos, (std::vector<int16_t>{0, 36}));
+  }
+  {
+    const auto lines = layout({"aaaa", "aaaa", "aaaa", "tail"}, false, 120);
+    ASSERT_EQ(lines.size(), 2u);
+    ASSERT_EQ(lines[0].words.size(), 3u);
+    // Three 32 px words and two 4 px spaces: the 16 px spare stays at the right edge.
+    EXPECT_EQ(lines[0].xpos, (std::vector<int16_t>{0, 36, 72}));
+  }
+}
+
+TEST(JustifyStretch, CappedGapLeavesEdgeSlack) {
+  const auto lines = layout({"aaaa", "aaaa", "aaaa", "aaaa", "zzzzzzzzzz"}, false, 170);
+  ASSERT_EQ(lines.size(), 2u);
+  ASSERT_EQ(lines[0].words.size(), 4u);
+  // 4 x 32 px words and 3 x 4 px spaces leave 30 px: 10 px per gap uncapped,
+  // but the 2x limit allows only 8 px, leaving 6 px of slack at the right edge.
+  EXPECT_EQ(lines[0].xpos, (std::vector<int16_t>{0, 44, 88, 132}));
+  EXPECT_EQ(170 - (lines[0].xpos[3] + 32), 6);
+}
+
+TEST(JustifyStretch, CapUsesScaledNaturalSpace) {
+  const auto lines = layout({"aaaa", "aaaa", "aaaa", "aaaa", "zzzzzzzzzz"}, false, 190, 150);
+  ASSERT_EQ(lines.size(), 2u);
+  ASSERT_EQ(lines[0].words.size(), 4u);
+  // 150% word spacing scales a natural 4 px space to 6 px, so the cap is 12 px.
+  EXPECT_EQ(lines[0].xpos, (std::vector<int16_t>{0, 50, 100, 150}));
+  EXPECT_EQ(190 - (lines[0].xpos[3] + 32), 8);
+}
+
+TEST(JustifyStretch, DenseLineKeepsUncappedLayout) {
+  const auto lines = layout({"aaaa", "aaaa", "aaaa", "aaaa", "aaaa", "tail"}, false, 180);
+  ASSERT_EQ(lines.size(), 2u);
+  ASSERT_EQ(lines[0].words.size(), 5u);
+  // 5 x 32 px words and 4 x 4 px spaces leave 4 px: four gaps still receive 1 px each.
+  EXPECT_EQ(lines[0].xpos, (std::vector<int16_t>{0, 37, 74, 111, 148}));
+}
 
 TEST(EmDashLineBreaking, HyphenationOffSplitsAcrossLines) {
   // "foo—" is 4 chars * 8 px = 32 px, fits in 40 px.
@@ -199,7 +247,7 @@ TEST(PartialLineLayout, HoldsTheParagraphLastLineUntilItIsComplete) {
   EXPECT_TRUE(text.isEmpty());
 }
 
-TEST(PartialLineLayout, LastEmittedLineStillJustifiesWhenMoreTextRemains) {
+TEST(PartialLineLayout, SparseLastEmittedLineStaysRaggedWhenMoreTextRemains) {
   for (const bool hyphenation : {false, true}) {
     GfxRenderer renderer;
     ParsedText text(hyphenation, false, BlockStyle{}, 0);
@@ -208,7 +256,9 @@ TEST(PartialLineLayout, LastEmittedLineStillJustifiesWhenMoreTextRemains) {
         renderer, 0, 80,
         [&](std::unique_ptr<TextBlock> line, auto) {
           ASSERT_EQ(line->wordCount(), 2);
-          EXPECT_EQ(line->wordXpos(1), 56);
+          // One gap is below the floor: the partial line keeps natural spacing
+          // even though the paragraph is justified and more text remains.
+          EXPECT_EQ(line->wordXpos(1), 28);
         },
         true, 0, 100, 1);
   }
