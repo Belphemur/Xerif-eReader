@@ -33,7 +33,9 @@ constexpr size_t RTL_PARAGRAPH_PROBE_WORDS = 3;
 // Per-word: scan enough chars to see through leading neutrals (quotes, numbers)
 // before giving up. 64 is a hedge for pathological cases like long numeric tokens.
 constexpr int RTL_PER_WORD_PROBE_DEPTH = 64;
-constexpr size_t MIN_JUSTIFY_GAPS = 1;
+constexpr size_t MIN_JUSTIFY_GAPS = 3;
+// A justified gap never grows beyond twice the line's natural (scaled) space advance.
+constexpr int MAX_JUSTIFY_STRETCH_FACTOR = 2;
 
 // Returns the first rendered codepoint of a word (skipping leading soft hyphens).
 uint32_t firstCodepoint(const std::string_view word) {
@@ -138,14 +140,11 @@ std::vector<size_t> explicitHyphenBreakByteOffsets(const std::string& text, cons
   return breakOffsets;
 }
 
-int computeJustifyExtra(const int spareSpace, const size_t gapCount) {
-  if (gapCount < MIN_JUSTIFY_GAPS || spareSpace <= 0) return 0;
-  // Distribute the spare space evenly across gaps. Do NOT bail out to 0 when the
-  // per-gap stretch is large: a sparse line (few words on a wide page) legitimately
-  // needs big gaps to reach the margin. Returning 0 there disables justification for
-  // that line, leaving it right-aligned (RTL) / left-aligned (LTR) — the mismatched
-  // alignment bug. Match the un-capped behavior of the old code.
-  return spareSpace / static_cast<int>(gapCount);
+int computeJustifyExtra(const int spareSpace, const size_t gapCount, const int naturalSpaceAdvance) {
+  if (gapCount < MIN_JUSTIFY_GAPS || spareSpace <= 0 || naturalSpaceAdvance <= 0) return 0;
+  // Sparse lines stay ragged like last lines; otherwise share spare space evenly but
+  // never past twice a natural space, leaving any remainder as edge slack.
+  return std::min(spareSpace / static_cast<int>(gapCount), MAX_JUSTIFY_STRETCH_FACTOR * naturalSpaceAdvance);
 }
 
 // Removes every soft hyphen in-place so rendered glyphs match measured widths.
@@ -1597,6 +1596,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   int lineWordWidthSum = 0;
   size_t actualGapCount = 0;
   int totalNaturalGaps = 0;
+  int naturalSpaceAdvance = 0;
 
   for (size_t wordIdx = 0; wordIdx < lineWordCount; wordIdx++) {
     lineWordWidthSum += wordWidths[lastBreakAt + wordIdx];
@@ -1613,11 +1613,14 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
                               lineWordStyles[wordIdx - 1], blockStyle.characterSpacing);
     } else if (noSpaceBeforeVec[boundaryIdx]) {
       totalNaturalGaps += blockStyle.characterSpacing;
+      naturalSpaceAdvance = std::max(naturalSpaceAdvance, static_cast<int>(blockStyle.characterSpacing));
     } else {
-      totalNaturalGaps +=
+      const int spaceAdvance =
           scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(lineWords[wordIdx - 1]),
                                               firstCodepoint(lineWords[wordIdx]), lineWordStyles[wordIdx - 1]),
                      wordSpacingPercent);
+      totalNaturalGaps += spaceAdvance;
+      naturalSpaceAdvance = std::max(naturalSpaceAdvance, spaceAdvance);
     }
   }
 
@@ -1636,7 +1639,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   // extraEndOffset reserves space for any ruby group at the right edge of the line.
   const int spareSpace = effectivePageWidth - extraStartOffset - extraEndOffset - lineWordWidthSum - totalNaturalGaps;
   const int justifyExtra = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
-                               ? computeJustifyExtra(spareSpace, actualGapCount)
+                               ? computeJustifyExtra(spareSpace, actualGapCount, naturalSpaceAdvance)
                                : 0;
 
   // BiDi processing: reorder words with UAX#9 in full-line context.
@@ -1697,6 +1700,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     int reorderedWordWidthSum = 0;
     size_t reorderedGapCount = 0;
     int reorderedNaturalGaps = 0;
+    int reorderedNaturalSpaceAdvance = 0;
     for (size_t wordIdx = 0; wordIdx < reorderedWidthsScratch.size(); wordIdx++) {
       reorderedWordWidthSum += reorderedWidthsScratch[wordIdx];
       if (wordIdx > 0 && reorderedNoSpaceBeforeScratch[wordIdx]) {
@@ -1704,13 +1708,17 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
         // a stretchable gap for justified CJK/Korean text.
         reorderedGapCount++;
         reorderedNaturalGaps += blockStyle.characterSpacing;
+        reorderedNaturalSpaceAdvance =
+            std::max(reorderedNaturalSpaceAdvance, static_cast<int>(blockStyle.characterSpacing));
       } else if (wordIdx > 0 && !reorderedContinuesScratch[wordIdx]) {
         reorderedGapCount++;
-        reorderedNaturalGaps +=
+        const int spaceAdvance =
             scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(reorderedWordsScratch[wordIdx - 1]),
                                                 firstCodepoint(reorderedWordsScratch[wordIdx]),
                                                 reorderedStylesScratch[wordIdx - 1]),
                        wordSpacingPercent);
+        reorderedNaturalGaps += spaceAdvance;
+        reorderedNaturalSpaceAdvance = std::max(reorderedNaturalSpaceAdvance, spaceAdvance);
       } else if (wordIdx > 0 && reorderedContinuesScratch[wordIdx]) {
         if (reorderedWordsScratch[wordIdx] == " " && wordIdx + 1 < reorderedWidthsScratch.size() &&
             reorderedContinuesScratch[wordIdx + 1]) {
@@ -1724,9 +1732,10 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
 
     const int reorderedSpare =
         effectivePageWidth - extraStartOffset - extraEndOffset - reorderedWordWidthSum - reorderedNaturalGaps;
-    const int reorderedJustifyExtra = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
-                                          ? computeJustifyExtra(reorderedSpare, reorderedGapCount)
-                                          : 0;
+    const int reorderedJustifyExtra =
+        (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
+            ? computeJustifyExtra(reorderedSpare, reorderedGapCount, reorderedNaturalSpaceAdvance)
+            : 0;
 
     const int justifyContribution = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
                                         ? reorderedJustifyExtra * static_cast<int>(reorderedGapCount)
