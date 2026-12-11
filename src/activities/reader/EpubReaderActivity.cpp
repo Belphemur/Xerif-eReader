@@ -936,6 +936,12 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
 
+  // Upstream #4766 keyed the EPUB cache by size+mtime, orphaning progress.bin
+  // in the pre-change directory. Repair before load(): the copied sections and
+  // cover caches then satisfy the open's cache probes, and the record is
+  // published last so a crash never makes the legacy dir the victim.
+  progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", loadedEpub->getCachePath().c_str());
+
   const bool uncached = !Storage.exists((loadedEpub->getCachePath() + "/book.bin").c_str());
   if (uncached) {
     disableFastInitialRefresh();
