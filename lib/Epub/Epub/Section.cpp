@@ -160,7 +160,7 @@ namespace {
 // v78: text-transform changes the stored text.
 // v79: Keep closing punctuation attached after explicit hyphens and em dashes.
 // v80: Small caps measure with a smaller font size when one exists.
-// v81: Sparse justified lines stay ragged and stretched gaps are capped at twice the
+// v81: Sparse justified lines stay ragged and added stretch is capped at twice the
 //      line's scaled natural space; cached word positions change.
 constexpr uint8_t SECTION_FILE_VERSION = 81;
 // Written into the version field while a build is in progress; patched to
@@ -179,7 +179,7 @@ constexpr uint8_t SECTION_FILE_INCOMPLETE_VERSION = 0;
 // format version, so a stale-format partial otherwise passes the header check and
 // only fails (noisily, via the block-decode error path) when a page is loaded.
 // Derived so the pairing can't be forgotten: 0xFE for v28, 0xFD for v29, ...,
-// 0xFB for v81. Stale v80 partial files therefore fail the header check too.
+// 0xC9 for v81. Stale v80 partial files therefore fail the header check too.
 constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xFE - (SECTION_FILE_VERSION - 28);
 constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(bool) + sizeof(uint8_t) +
                                  sizeof(uint16_t) + sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) +

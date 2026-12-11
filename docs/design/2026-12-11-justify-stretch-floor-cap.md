@@ -61,7 +61,7 @@ Rationale:
   page layout changes, so cached section files must invalidate, per the
   convention in the header comment block (Section.cpp:60-146). The partial
   sentinel at Section.cpp:180 derives automatically
-  (`0xFE - (81 - 28) = 0xFB`) — update the comment example to match.
+  (`0xFE - (81 - 28) = 0xC9`) — update the comment example to match.
 - The rationale comment inside `computeJustifyExtra` (143-147) must be
   REWRITTEN to describe the new floor+cap contract, not kept describing the
   uncapped behavior it no longer has.
@@ -99,3 +99,19 @@ Rationale:
 - KISS: constants not settings; no new UI.
 - The old rationale comment is replaced, not preserved — it describes a
   removed behavior.
+
+## Change notes
+
+- 2026-12-11 (review): corrected the partial-sentinel arithmetic example from
+  `0xFB` to `0xC9` in this record and in `Section.cpp`; the derived runtime
+  formula was and remains authoritative.
+- 2026-12-11 (review): D2's `2 * naturalSpaceAdvance` caps the **added**
+  stretch, not the finished gap. An ordinary gap can therefore end at three
+  times its natural width when spare space allows; the remaining spare stays
+  as edge slack. This is the owner-approved 2x cap value.
+- 2026-12-11 (review, as-built scope): the preview statement in Consequences
+  applies to the bitmap-engine preview, which shares `ParsedText` with the
+  reader. The native-font path (`TtfBookRuntime` / `TextSettingsPreview` via
+  FreeInkBook `ChapterLayout`) does not use `ParsedText` and is unchanged by
+  this PR; applying both levers there with its own cache invalidation is
+  follow-up work outside the approved scope.
