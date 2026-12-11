@@ -7,6 +7,8 @@
 #include <XteinkDetect.h>
 #include <esp_sleep.h>
 
+#include <atomic>
+
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
 #endif
@@ -85,6 +87,27 @@ HalGPIO::DeviceType detectDeviceTypeWithFingerprint() {
 
 }  // namespace
 
+// Touch controllers whose INT pulses while a report is pending: GT911 (unless the
+// INT-wake build owns the pin as a level wake source) and the Picco TMA525C.
+#define CROSSPOINT_TOUCH_EDGE_LATCH ((FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE) || FREEINK_TOUCH_TMA525C)
+
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+namespace {
+// Set by the ISR, cleared by consumeTouchEdge() in one atomic exchange so an
+// edge arriving between the read and the clear is never lost.
+std::atomic<bool> s_touchEdge{false};
+void IRAM_ATTR onTouchEdge() { s_touchEdge.store(true, std::memory_order_relaxed); }
+}  // namespace
+#endif
+
+bool HalGPIO::consumeTouchEdge() {
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  return s_touchEdge.exchange(false, std::memory_order_relaxed);
+#else
+  return false;
+#endif
+}
+
 void HalGPIO::begin() {
 #if FREEINK_MCU_C3
   _deviceType = detectDeviceTypeWithFingerprint();
@@ -131,6 +154,14 @@ void HalGPIO::begin() {
   // asyncActive() reads false, and every consumer's !asyncActive() branch
   // keeps the historical polled behavior (SDK InputManager.cpp:324).
   inputMgr.beginAsync(/*taskPriority=*/2, /*pollMs=*/10, /*queueLen=*/16);
+#endif
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  // Upstream #4773's INT-edge latch for the idle slice. Xerif's GT911 park
+  // already owns the INT pin with its own ISR (InputManager::gt911ArmParkWakeEdge),
+  // and no board here has TMA525C: attaching a second handler would replace that
+  // ISR and break gesture-park wake. Keep the latch API (returns false) so the
+  // upstream call site compiles; the fork's anyPhysicalButtonHeld() slice probe
+  // and the SDK park-edge latch cover the wake paths.
 #endif
 #if FREEINK_DEVICE_LILYGO
   // T5S3 IO48 key sits behind the PCA9535 expander. Mirrors BoardT5S3::begin(), which also
@@ -373,12 +404,13 @@ bool HalGPIO::isXteinkDevice() const {
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4;
 }
 
-bool HalGPIO::verifyPowerButtonWakeup() {
+bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
   // M5Paper v1.1: the classic ESP32's reset-to-setup() latency exceeds a normal
   // wheel click, so a click wake is always released before this samples and
   // verification would re-sleep on every wake. Its wheel has hard external
   // pull-ups, so the ghost-wake debounce this implements is not needed.
-  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::ACTIVE.input.power < 0) {
+  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::isMetalioEInk4() ||
+      BoardConfig::ACTIVE.input.power < 0) {
     return true;
   }
 
@@ -395,7 +427,10 @@ bool HalGPIO::verifyPowerButtonWakeup() {
     delay(1);
     if (needsOwnSampling) inputMgr.update();
   }
-  return heldAtFirstSample && inputMgr.isPowerButtonPhysicallyPressed();
+  if (!heldAtFirstSample || !inputMgr.isPowerButtonPhysicallyPressed()) return false;
+
+  while (millis() < minimumHoldMs && inputMgr.isPowerButtonPhysicallyPressed()) delay(5);
+  return inputMgr.isPowerButtonPhysicallyPressed();
 }
 
 bool HalGPIO::wokeFromDeepSleep() const {

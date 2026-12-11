@@ -92,10 +92,10 @@ HalDisplay::RefreshMode sleepBaseRefreshMode() {
   return gpio.deviceIsX3() ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
 }
 
-// SSD absolute images use the new thresholds; other panels retain legacy tuning.
+// The fork's sleep image bake uses ImageBake's identity-header quantizer, not
+// upstream's panel-level BitmapHelpers thresholds; keep the SSD gate.
 bool useOriginalCoverThresholds(const GfxRenderer& renderer) {
   return renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
-         display.getController() == HalDisplay::Controller::SSD1677 &&
          SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
 }
 
@@ -1056,6 +1056,10 @@ void SleepActivity::onEnter() {
     if (APP_STATE.lastSleepFromReader) {
       renderer.setOrientation(GfxRenderer::Orientation::Portrait);
     }
+    // Under the popup, before the sleep screen replaces it: the measurement
+    // lightens dark areas of whatever is shown. Only on USB power: it adds
+    // about 9 s to every sleep.
+    if (gpio.isUsbConnected()) display.refreshVcom();
     releaseSdFontCachesForDecode(renderer);
     if (sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
       return renderCoverSleepScreen();
@@ -1071,6 +1075,9 @@ void SleepActivity::onEnter() {
   } else {
     GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
   }
+  // Under the popup, before the sleep screen replaces it (see above). Quick
+  // Resume keeps its frame, so it never measures.
+  if (gpio.isUsbConnected()) display.refreshVcom();
 
   // Every mode below replaces the whole screen. One clean straight to the new
   // image leaves the old screen visible, so clean to white first (BLANK is that
@@ -1136,7 +1143,8 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
   // Same-sized BMPs share a byte count, so the key includes mtime; |n avoids reusing old dithered caches.
   const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
                           '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
-                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") + (thresholds ? "|t" : "") +
+                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") +
+                          (thresholds ? std::string("|t") + panelGrayLevelsTag() : "") +
                           (source.hasNativePalette() ? "|n" : "");
   const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
   if (!Storage.exists(cachePath.c_str())) {

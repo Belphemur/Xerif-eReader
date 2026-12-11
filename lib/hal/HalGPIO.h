@@ -168,6 +168,9 @@ class HalGPIO {
   bool isTouchAsleep() const;
   // True while a finger is in contact with the touch panel right now.
   bool isTouchContactActive() const;
+  // Upstream #4773 touch-INT probe. Always false on Xerif builds: the SDK
+  // gesture-park ISR owns the GT911 INT pin and no board here has TMA525C.
+  bool consumeTouchEdge();
   bool hasTouch() const;
   // Capacitive Home key reported by the touch controller (X4 Pro). The tap
   // event fires on release and excludes a long hold.
@@ -217,10 +220,10 @@ class HalGPIO {
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
-  // Verify that the physical power button remains held through input debounce.
+  // Verify that the physical power button remains held until minimumHoldMs after boot.
   // Returns true if verification succeeded, false if device should return to sleep.
   // Should only be called when wakeup reason is PowerButton.
-  bool verifyPowerButtonWakeup();
+  bool verifyPowerButtonWakeup(unsigned long minimumHoldMs);
 
   // True when the last reset was a deep-sleep EXT1/GPIO wake (the hardware wake
   // source armed at sleep entry). Used to distinguish a genuine deep-sleep wake

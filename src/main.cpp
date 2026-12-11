@@ -1035,6 +1035,11 @@ void setupDisplayAndFonts(bool seamless = false) {
 #endif
 
   display.begin(seamless);
+  {
+    uint8_t levels[4];
+    display.imageGrayLevels(levels);
+    setPanelGrayLevels(levels);
+  }
   renderer.begin();
   activityManager.begin();
   LOG_DBG("MAIN", "Display initialized");
@@ -1201,25 +1206,19 @@ void setup() {
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
   // only SD state survives to the next boot.
-  //
   // Deep-sleep wakes skip verification: the EXT1/GPIO wake source armed at sleep
   // entry only fires on a real power-button press, but the press is already
   // released by the time verifyPowerButtonWakeup() samples (chip reset +
   // begin() work delay) — so a held-stability check would eat every short click
   // wake. Only the post-power-off (cold-boot) path actually has a held button to
   // verify, and that's the ghost-wake debounce the SETTINGS check covers.
-  // The Metalio boots after the button is released, so it skips the check.
+  // Metalio boots after the button is released, so it also skips the check.
+  // Upstream #4765 generalizes the fork's EEGO 400 ms hold through the shared
+  // PowerButtonInput::LONG_PRESS_MS (also 400 ms); keep the fork's deep-sleep
+  // and Metalio carve-outs on top of upstream's verification.
+  constexpr unsigned long WAKE_HOLD_MS = PowerButtonInput::LONG_PRESS_MS;
   const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || gpio.wokeFromDeepSleep() ||
-                                BoardConfig::isMetalioEInk4() || gpio.verifyPowerButtonWakeup();
-  // EEGO A4: a power-button wake needs the button held until 400 ms after boot
-  // unless a click is set to wake. Sampled here, at the deadline; the decision
-  // waits for SETTINGS like the one above. A released button ends the wait.
-  constexpr unsigned long EEGO_WAKE_HOLD_MS = 400;
-  bool eegoWakeHeld = true;
-  if (BoardConfig::isEegoA4() && wakeupReason == HalGPIO::WakeupReason::PowerButton) {
-    while (millis() < EEGO_WAKE_HOLD_MS && gpio.isPowerButtonPhysicallyPressed()) delay(5);
-    eegoWakeHeld = gpio.isPowerButtonPhysicallyPressed();
-  }
+                                BoardConfig::isMetalioEInk4() || gpio.verifyPowerButtonWakeup(WAKE_HOLD_MS);
 
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
@@ -1348,18 +1347,13 @@ void setup() {
   switch (wakeupReason) {
     case HalGPIO::WakeupReason::PowerButton:
       // With Short Power Button Press = Sleep, a single click wakes on any
-      // device; otherwise the button must still be held (ghost-wake debounce).
+      // device; otherwise the button must remain held for a long press.
       // Picco: plugging in USB pulses the wake line; power on, as stock does.
       // The wake-release swallow is armed above, so this case only owns the
       // ghost-wake re-sleep.
       if (!wakeHoldVerified && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP &&
           !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
-        LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
-        Storage.prepareForDeepSleep();
-        powerManager.startDeepSleep(gpio);
-      }
-      if (!eegoWakeHeld && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP) {
-        LOG_DBG("MAIN", "Power-button wake released before %lu ms, sleeping", EEGO_WAKE_HOLD_MS);
+        LOG_DBG("MAIN", "Power-button wake not held for %lu ms, sleeping", WAKE_HOLD_MS);
         Storage.prepareForDeepSleep();
         powerManager.startDeepSleep(gpio);
       }
@@ -2382,24 +2376,26 @@ void loop() {
         }
       }
       // Sleep in short slices and wake the poll as soon as a button contact closes.
+      // or a touch controller report (upstream #4773); consumeTouchEdge() is a
+      // no-op on Xerif builds, where the SDK gesture-park ISR owns the INT pin.
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.
       const unsigned long idleStart = millis();
       while (millis() - idleStart < 50) {
         delay(10);
-        if (gpio.anyPhysicalButtonHeld()) {
+        if (gpio.anyPhysicalButtonHeld() || gpio.consumeTouchEdge()) {
           // Button contact during the slice: record it and break out so the
           // trigger press is committed by the normal update() path at the TOP
           // of the next iteration (kody PR #171 round 2), not blocked behind
           // the ~200 ms wake handshake. The wake is the post-update check
           // there; nothing blocks in the trunk itself.
-          // anyPhysicalButtonHeld(), not rawInputActive() alone: rawInputActive()
           // is the fresh hardware read (ADC ladder + power pin) so sync builds
           // (no poll task) still see a live sample every slice, but it does not
           // see digital-only nav-key banks that some variants expose via the
           // debounce latch — anyPhysicalButtonHeld() ORs both.
           sliceSawContact = true;
           break;
+          // consumeTouchEdge() is upstream #4773's latch probe (false on Xerif builds).
         }
       }
     } else {

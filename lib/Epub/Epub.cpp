@@ -1,5 +1,6 @@
 #include "Epub.h"
 
+#include <BitmapHelpers.h>
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
 #include <GifLimitedWriter.h>
@@ -901,6 +902,8 @@ std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds) const {
   // v3: the blue-noise cover bake (design 2026-11-20-cover-image-pipeline.md
   // section 3). The rename orphans the Atkinson-era v2 files so a stale baked
   // cover is never re-served; both threshold variants changed content.
+  // Fork's ImageBake writer does not consume upstream's panel-gray-level tag;
+  // its identity header pins the bake. Do not rename to upstream's v2 scheme.
   const auto coverFileName =
       std::string("cover") + (originalThresholds ? "_original_v3" : "_legacy_v3") + (cropped ? "_crop" : "");
   return cachePath + "/" + coverFileName + ".bmp";
