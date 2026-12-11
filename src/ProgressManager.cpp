@@ -5,10 +5,10 @@
 
 #include <cstring>
 
+#include "../lib/Epub/CachePath.h"
 #include "MemSentinel.h"
 #include "activities/reader/ProgressFile.h"
 #include "activities/reader/ProgressRecord.h"
-#include "../lib/Epub/CachePath.h"
 
 namespace {
 
