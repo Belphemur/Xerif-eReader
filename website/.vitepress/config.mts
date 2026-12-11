@@ -207,6 +207,7 @@ export default defineConfig({
           text: 'Features',
           items: [
             { text: 'Reading experience', link: '/docs/reading-experience' },
+            { text: 'Justified text, explained', link: '/docs/justified-text' },
             { text: 'Front light', link: '/docs/front-light' },
             { text: 'Reading statistics', link: '/docs/reading-statistics' },
             { text: 'Dictionary lookup', link: '/docs/dictionary' },
