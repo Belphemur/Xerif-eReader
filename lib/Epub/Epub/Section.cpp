@@ -186,6 +186,35 @@ constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) +
                                  sizeof(uint8_t) + sizeof(bool) + sizeof(uint32_t) + sizeof(uint32_t) +
                                  sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(int8_t) +
                                  sizeof(uint8_t) + sizeof(uint8_t) + sizeof(uint8_t);
+
+// Header layout shared by the full load and the read-only page-count probe:
+// both must reject a cache laid out under different render settings.
+void readSectionRenderSpec(HalFile& f, ReaderRenderSpec& spec) {
+  serialization::readPod(f, spec.fontId);
+  serialization::readPod(f, spec.lineCompression);
+  serialization::readPod(f, spec.extraParagraphSpacing);
+  serialization::readPod(f, spec.paragraphIndentSpaces);
+  serialization::readPod(f, spec.paragraphAlignment);
+  serialization::readPod(f, spec.viewportWidth);
+  serialization::readPod(f, spec.viewportHeight);
+  serialization::readPod(f, spec.hyphenationEnabled);
+  serialization::readPod(f, spec.embeddedStyle);
+  serialization::readPod(f, spec.imageRendering);
+  serialization::readPod(f, spec.focusReadingEnabled);
+  serialization::readPod(f, spec.characterSpacing);
+  serialization::readPod(f, spec.wordSpacingPercent);
+  serialization::readPod(f, spec.publisherFonts);
+}
+
+bool renderSpecMatches(const ReaderRenderSpec& a, const ReaderRenderSpec& b) {
+  return a.fontId == b.fontId && a.lineCompression == b.lineCompression &&
+         a.extraParagraphSpacing == b.extraParagraphSpacing && a.paragraphIndentSpaces == b.paragraphIndentSpaces &&
+         a.paragraphAlignment == b.paragraphAlignment && a.viewportWidth == b.viewportWidth &&
+         a.viewportHeight == b.viewportHeight && a.hyphenationEnabled == b.hyphenationEnabled &&
+         a.embeddedStyle == b.embeddedStyle && a.imageRendering == b.imageRendering &&
+         a.focusReadingEnabled == b.focusReadingEnabled && a.characterSpacing == b.characterSpacing &&
+         a.wordSpacingPercent == b.wordSpacingPercent && a.publisherFonts == b.publisherFonts;
+}
 }  // namespace
 
 // Out-of-line so the unique_ptr<ChapterHtmlSlimParser> in BuildContext can be
@@ -288,42 +317,10 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     }
     filePartial = (version == SECTION_FILE_PARTIAL_VERSION);
 
-    int fileFontId;
-    uint16_t fileViewportWidth, fileViewportHeight;
-    float fileLineCompression;
-    bool fileExtraParagraphSpacing;
-    uint8_t fileParagraphIndentSpaces;
-    uint8_t fileParagraphAlignment;
-    bool fileHyphenationEnabled;
-    bool fileEmbeddedStyle;
-    uint8_t fileImageRendering;
-    bool fileFocusReadingEnabled;
-    int8_t fileCharacterSpacing;
-    uint8_t fileWordSpacingPercent;
-    PublisherFonts filePublisherFonts;
-    serialization::readPod(file, fileFontId);
-    serialization::readPod(file, fileLineCompression);
-    serialization::readPod(file, fileExtraParagraphSpacing);
-    serialization::readPod(file, fileParagraphIndentSpaces);
-    serialization::readPod(file, fileParagraphAlignment);
-    serialization::readPod(file, fileViewportWidth);
-    serialization::readPod(file, fileViewportHeight);
-    serialization::readPod(file, fileHyphenationEnabled);
-    serialization::readPod(file, fileEmbeddedStyle);
-    serialization::readPod(file, fileImageRendering);
-    serialization::readPod(file, fileFocusReadingEnabled);
-    serialization::readPod(file, fileCharacterSpacing);
-    serialization::readPod(file, fileWordSpacingPercent);
-    serialization::readPod(file, filePublisherFonts);
+    ReaderRenderSpec fileSpec;
+    readSectionRenderSpec(file, fileSpec);
 
-    if (spec.fontId != fileFontId || spec.lineCompression != fileLineCompression ||
-        spec.extraParagraphSpacing != fileExtraParagraphSpacing ||
-        spec.paragraphIndentSpaces != fileParagraphIndentSpaces || spec.paragraphAlignment != fileParagraphAlignment ||
-        spec.viewportWidth != fileViewportWidth || spec.viewportHeight != fileViewportHeight ||
-        spec.hyphenationEnabled != fileHyphenationEnabled || spec.embeddedStyle != fileEmbeddedStyle ||
-        spec.imageRendering != fileImageRendering || spec.focusReadingEnabled != fileFocusReadingEnabled ||
-        spec.characterSpacing != fileCharacterSpacing || spec.wordSpacingPercent != fileWordSpacingPercent ||
-        spec.publisherFonts != filePublisherFonts) {
+    if (!renderSpecMatches(spec, fileSpec)) {
       file.close();
       LOG_ERR("SCT", "Deserialization failed: Parameters do not match");
       clearCache();
@@ -1244,7 +1241,7 @@ std::string Section::getTextFromSectionFile() {
   return fullText;
 }
 
-std::optional<uint16_t> Section::getCachedPageCount() const {
+std::optional<uint16_t> Section::getCachedPageCount(const ReaderRenderSpec* spec) const {
   HalFile f;
   if (!Storage.openFileForRead("SCT", filePath, f)) {
     return std::nullopt;
@@ -1262,6 +1259,11 @@ std::optional<uint16_t> Section::getCachedPageCount() const {
   serialization::readPod(f, version);
   if (version != SECTION_FILE_VERSION) {
     return std::nullopt;
+  }
+  if (spec != nullptr) {
+    ReaderRenderSpec fileSpec;
+    readSectionRenderSpec(f, fileSpec);
+    if (!renderSpecMatches(*spec, fileSpec)) return std::nullopt;
   }
 
   f.seek(HEADER_SIZE - sizeof(uint32_t) * 5 - sizeof(uint16_t));

@@ -195,6 +195,27 @@ TEST_F(SectionIncrementalTest, NavigateFromCachedChapter1ToChapter2) {
   EXPECT_TRUE(runIncrementalBuild(nextSection, 1, "EpubReaderActivity.cpp:1391", "EpubReaderActivity.cpp:1405"));
 }
 
+// Toolbar Previous uses this read-only probe for the classic last-page
+// landing (ChapterPosition.h). A cache built under other settings must not
+// supply a page number the renderer is about to reject and rebuild.
+TEST_F(SectionIncrementalTest, CachedPageCountRejectsChangedRenderSpec) {
+  ASSERT_TRUE(buildAndCacheSpine(0));
+
+  Section probe(epub_, 0, renderer_);
+  const auto cached = probe.getCachedPageCount(&spec_);
+  ASSERT_TRUE(cached.has_value());
+  EXPECT_GT(*cached, 0);
+  EXPECT_EQ(probe.getCachedPageCount(), cached);
+
+  ReaderRenderSpec changed = spec_;
+  changed.viewportWidth = static_cast<uint16_t>(spec_.viewportWidth + 20);
+  EXPECT_FALSE(probe.getCachedPageCount(&changed).has_value());
+
+  changed = spec_;
+  changed.fontId = spec_.fontId + 1;
+  EXPECT_FALSE(probe.getCachedPageCount(&changed).has_value());
+}
+
 // One-shot persist path: pendingPercentJump forces createSectionFile()
 // (EpubReaderActivity.cpp:1347→1351).
 TEST_F(SectionIncrementalTest, CreateSectionFileForChapter2AfterChapter1Cached) {

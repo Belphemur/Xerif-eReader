@@ -7559,8 +7559,12 @@ void EpubReaderActivity::handleOverlayInput() {
 #endif
         std::optional<uint16_t> cachedCount;
         if (epub) {
+          // A count from a cache built under other settings is not this
+          // chapter's last page: the renderer will reject it and rebuild.
+          assignBuildViewport();
+          const ReaderRenderSpec spec = SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight);
           Section probe(epub, targetSpine, renderer);
-          cachedCount = probe.getCachedPageCount();
+          cachedCount = probe.getCachedPageCount(&spec);
         }
         const chapter_boundary::Landing landing =
             chapter_boundary::previousChapterLanding(chapterPosition().pageIndex, cachedCount);
