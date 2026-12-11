@@ -2903,21 +2903,23 @@ TEST(KoreanLayout, HangulWordsStayWholeAndWrapAtSpaces) {
   }
 }
 
-TEST(KoreanLayout, JustifiedHangulStretchesOnlyWordSpaces) {
+TEST(KoreanLayout, JustifiedHangulWithThreeGapsKeepsDenseLineLayout) {
   GfxRenderer renderer;
   BlockStyle style;
   style.alignment = CssTextAlign::Justify;
   style.textIndentDefined = true;
   ParsedText text(false, false, style, 0);
-  for (const char* word : {"가나", "다라", "마바", "사아"}) text.addWord(word, EpdFontFamily::REGULAR);
+  for (const char* word : {"가나", "다라", "마바", "사아", "오"}) text.addWord(word, EpdFontFamily::REGULAR);
   unsigned lines = 0;
-  text.layoutAndExtractLines(renderer, 0, 60, [&](std::unique_ptr<TextBlock> line, auto) {
+  text.layoutAndExtractLines(renderer, 0, 80, [&](std::unique_ptr<TextBlock> line, auto) {
     if (lines++ != 0) return;
-    // 3 x 16 px words + 2 x 4 px spaces leave 4 px, split across the two spaces only.
-    ASSERT_EQ(line->wordCount(), 3);
+    // 4 x 16 px words + 3 x 4 px spaces leave 4 px; three gaps still justify,
+    // so each space stretches by 1 px as before.
+    ASSERT_EQ(line->wordCount(), 4);
     EXPECT_EQ(line->wordXpos(0), 0);
-    EXPECT_EQ(line->wordXpos(1), 22);
-    EXPECT_EQ(line->wordXpos(2), 44);
+    EXPECT_EQ(line->wordXpos(1), 21);
+    EXPECT_EQ(line->wordXpos(2), 42);
+    EXPECT_EQ(line->wordXpos(3), 63);
   });
   EXPECT_EQ(lines, 2u);
 }
