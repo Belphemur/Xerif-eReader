@@ -5,6 +5,7 @@
 
 #include <cstring>
 
+#include "../lib/Epub/CachePath.h"
 #include "MemSentinel.h"
 #include "activities/reader/ProgressFile.h"
 #include "activities/reader/ProgressRecord.h"
@@ -36,6 +37,129 @@ constexpr UBaseType_t WORKER_PRIORITY = 1;
 constexpr size_t WORKER_STACK_BYTES = 6144;
 constexpr char WORKER_TASK_NAME[] = "progress_mgr";
 constexpr char MUTEX_TAG[] = "PRG";
+
+// Cache migration copies staged files (<dest>.tmp -> dest) so an interrupted
+// copy leaves a missing destination, not a torn cache. The legacy directory is
+// only ever read; it remains the source of truth until the new record is live.
+constexpr size_t kMigrationCopyChunk = 1024;
+
+bool ensureDirectoryExists(const std::string& path) {
+  if (Storage.exists(path.c_str())) return true;
+  if (!Storage.mkdir(path.c_str(), true)) {
+    LOG_ERR(MUTEX_TAG, "Could not create migration cache dir: %s", path.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool copyCacheFile(const std::string& from, const std::string& to) {
+  // A partially migrated tree can already contain some files: never replace
+  // them, they may have been written by this firmware after the key change.
+  if (Storage.exists(to.c_str())) return true;
+  HalFile in;
+  if (!Storage.openFileForRead(MUTEX_TAG, from, in)) {
+    LOG_ERR(MUTEX_TAG, "Could not open legacy cache file: %s", from.c_str());
+    return false;
+  }
+  const std::string staged = to + ".tmp";
+  {
+    HalFile out;
+    if (!Storage.openFileForWrite(MUTEX_TAG, staged, out)) {
+      LOG_ERR(MUTEX_TAG, "Could not stage migrated cache file: %s", staged.c_str());
+      return false;
+    }
+    // A half-written stage is not a cache: release its SD space on every
+    // failure so a full card cannot block the progress record behind it.
+    const auto discardStaged = [&] {
+      out.close();
+      Storage.remove(staged.c_str());
+    };
+    uint8_t chunk[kMigrationCopyChunk];
+    for (;;) {
+      const int n = in.read(chunk, sizeof(chunk));
+      if (n < 0) {
+        discardStaged();
+        LOG_ERR(MUTEX_TAG, "Failed reading legacy cache file: %s", from.c_str());
+        return false;
+      }
+      if (n == 0) break;
+      if (out.write(chunk, static_cast<size_t>(n)) != static_cast<size_t>(n)) {
+        discardStaged();
+        LOG_ERR(MUTEX_TAG, "Failed staging migrated cache file: %s", staged.c_str());
+        return false;
+      }
+    }
+    out.flush();
+    if (!out.close()) {
+      Storage.remove(staged.c_str());
+      LOG_ERR(MUTEX_TAG, "Failed closing staged cache file: %s", staged.c_str());
+      return false;
+    }
+  }
+  if (!Storage.replaceFile(staged.c_str(), to.c_str())) {
+    Storage.remove(staged.c_str());
+    LOG_ERR(MUTEX_TAG, "Failed publishing migrated cache file: %s", to.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool copyCacheTree(const std::string& from, const std::string& to) {
+  if (!ensureDirectoryExists(to)) return false;
+  HalFile dir = Storage.open(from.c_str());
+  if (!dir || !dir.isDirectory()) {
+    LOG_ERR(MUTEX_TAG, "Legacy cache dir not readable: %s", from.c_str());
+    return false;
+  }
+  for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    char name[256] = {};
+    const size_t nameLen = entry.getName(name, sizeof(name));
+    if (nameLen == 0 || nameLen >= sizeof(name)) {
+      LOG_ERR(MUTEX_TAG, "Bad name in legacy cache dir: %s", from.c_str());
+      return false;
+    }
+    const bool isDir = entry.isDirectory();
+    entry.close();
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, "progress.bin") == 0) continue;
+    const size_t len = strlen(name);
+    if (len >= 4 && strcmp(name + len - 4, ".tmp") == 0) continue;
+    const std::string childFrom = from + "/" + name;
+    const std::string childTo = to + "/" + name;
+    if (isDir) {
+      if (!copyCacheTree(childFrom, childTo)) return false;
+    } else if (!copyCacheFile(childFrom, childTo)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool readExactBytes(const char* tag, const std::string& path, uint8_t* out, size_t len) {
+  HalFile f;
+  if (!Storage.openFileForRead(tag, path, f) || f.fileSize64() != len) return false;
+  return f.read(out, len) == static_cast<int>(len);
+}
+
+ProgressManager::Record fallbackRecordFor(const ProgressRecord& decoded) {
+  ProgressManager::Record rec{};
+  rec.spineIndex = decoded.spineIndex;
+  rec.pageNumber = decoded.pageNumber;
+  rec.pageCount = decoded.pageCount;
+#if defined(CROSSPOINT_TTF_READER)
+  if (decoded.hasGeneration) {
+    // The 16-byte slot carries a chapter char anchor, NOT a text offset.
+    rec.visibleTextOffset = decoded.charOffset;
+    rec.generation = decoded.generation;
+    rec.hasGeneration = true;
+    return rec;
+  }
+#endif
+  if (decoded.hasOffset) {
+    rec.visibleTextOffset = decoded.visibleTextOffset;
+    rec.hasOffset = true;
+  }
+  return rec;
+}
 }  // namespace
 
 ProgressManager progressManager;
@@ -213,7 +337,28 @@ bool ProgressManager::openBook(const char* cachePath, uint16_t& spineIndex, uint
   ++bookGeneration_;
   xSemaphoreGive(stateMutex_);
 
-  const size_t size = load(cachePath_, spineIndex, pageNumber, pageCount, visibleTextOffset);
+  // A migration fallback is single-use and book-scoped; a later open must
+  // never inherit another book's legacy record.
+  const Record fallback = legacyFallback_;
+  const bool useFallback = legacyFallbackAvailable_;
+  legacyFallbackAvailable_ = false;
+#if defined(CROSSPOINT_TTF_READER)
+  ttfLegacyFallbackApplied_ = false;
+#endif
+  size_t size = load(cachePath_, spineIndex, pageNumber, pageCount, visibleTextOffset);
+  if (size == 0 && useFallback) {
+    spineIndex = fallback.spineIndex;
+    pageNumber = fallback.pageNumber;
+    pageCount = fallback.pageCount;
+    visibleTextOffset = fallback.visibleTextOffset;
+    size = legacyFallbackHasGeneration_
+               ? progress_record::kSizeGeneration
+               : (fallback.hasOffset ? progress_record::kSizeOffset : progress_record::kSizeBase);
+#if defined(CROSSPOINT_TTF_READER)
+    ttfLegacyFallbackApplied_ = legacyFallbackHasGeneration_;
+#endif
+    LOG_INF(MUTEX_TAG, "Restoring unpublished migration position: spine=%u page=%u", spineIndex, pageNumber);
+  }
   xSemaphoreGive(diskMutex_);
   if (size > 0) {
     // A generation-tagged (16-byte) TTF record read through the legacy open
@@ -225,6 +370,13 @@ bool ProgressManager::openBook(const char* cachePath, uint16_t& spineIndex, uint
     current_->pageCount = pageCount;
     current_->hasOffset = hasOffset;
     current_->visibleTextOffset = visibleTextOffset;
+#if defined(CROSSPOINT_TTF_READER)
+    if (ttfLegacyFallbackApplied_) {
+      current_->hasOffset = false;
+      current_->hasGeneration = true;
+      current_->generation = fallback.generation;
+    }
+#endif
     *lastFlushed_ = *current_;  // disk state IS the baseline
     ttfHasFlushed_ = true;
     xSemaphoreGive(stateMutex_);
@@ -233,6 +385,74 @@ bool ProgressManager::openBook(const char* cachePath, uint16_t& spineIndex, uint
     LOG_DBG(MUTEX_TAG, "openBook(): no existing progress record (size=%u)", size);
   }
   return size > 0;
+}
+
+bool ProgressManager::migrateLegacyEpubCache(const char* bookPath, const char* cacheDir, const char* newCachePath) {
+  if (diskMutex_ == nullptr || current_ == nullptr || bookPath == nullptr || cacheDir == nullptr ||
+      newCachePath == nullptr) {
+    return false;
+  }
+  const std::string newPath = newCachePath;
+  const std::string newRecord = newPath + "/progress.bin";
+  if (Storage.exists(newRecord.c_str())) return false;  // the new record IS the migration marker
+
+  const std::string legacyPath = makeLegacyEpubCachePath(bookPath, cacheDir);
+  if (legacyPath == newPath) return false;
+  const std::string legacyRecord = legacyPath + "/progress.bin";
+  HalFile f;
+  if (!Storage.openFileForRead(MUTEX_TAG, legacyRecord, f)) return false;
+  uint8_t bytes[progress_record::kSizeGeneration] = {};
+  const size_t size = static_cast<size_t>(f.fileSize64());
+  // decode() deliberately salvages any unknown length as a 6-byte base record;
+  // migration must not bless a truncated 10/16-byte record as the canonical
+  // marker. Only the three written layouts are eligible (D1 contract 2).
+  const bool canonicalSize = size == progress_record::kSizeBase || size == progress_record::kSizeOffset ||
+                             size == progress_record::kSizeGeneration;
+  if (!canonicalSize || f.read(bytes, size) != static_cast<int>(size)) {
+    LOG_ERR(MUTEX_TAG, "Unreadable legacy progress record: %s", legacyRecord.c_str());
+    return false;
+  }
+  f.close();
+  // decode() keys on length: a 10-byte offset record and a 16-byte generation
+  // record must never be conflated.
+  ProgressRecord decoded;
+  if (progress_record::decode(bytes, size, decoded) != size) {
+    LOG_ERR(MUTEX_TAG, "Ignoring malformed legacy progress record: %s", legacyRecord.c_str());
+    return false;
+  }
+
+  // Keep the decoded position even if publishing fails: the open below is
+  // still required to restore it (D1 §3, position restore over cache copies).
+  xSemaphoreTake(diskMutex_, portMAX_DELAY);
+  legacyFallback_ = fallbackRecordFor(decoded);
+  legacyFallbackHasGeneration_ = decoded.hasGeneration;
+  legacyFallbackAvailable_ = true;
+  xSemaphoreGive(diskMutex_);
+
+  // Caches first, record last. A failure here keeps both trees and still lets
+  // the position restore proceed; the legacy dir is never a victim.
+  if (!ensureDirectoryExists(newPath) || !copyCacheTree(legacyPath, newPath)) {
+    LOG_ERR(MUTEX_TAG, "Legacy cache copy incomplete; restoring position only");
+  }
+
+  xSemaphoreTake(diskMutex_, portMAX_DELAY);
+  bool published = ProgressFile::writeAtomic(newPath, bytes, size);
+  if (published) {
+    uint8_t verify[progress_record::kSizeGeneration] = {};
+    published = readExactBytes(MUTEX_TAG, newRecord, verify, size) && memcmp(verify, bytes, size) == 0;
+    if (!published) {
+      LOG_ERR(MUTEX_TAG, "Migrated progress failed verification: %s", newRecord.c_str());
+      Storage.remove(newRecord.c_str());  // allow a clean retry on the next open
+    }
+  }
+  xSemaphoreGive(diskMutex_);
+  if (!published) {
+    LOG_ERR(MUTEX_TAG, "Could not publish legacy progress: %s", newRecord.c_str());
+    return false;
+  }
+  LOG_INF(MUTEX_TAG, "Migrated legacy progress: spine=%u page=%u/%u bytes=%u", decoded.spineIndex, decoded.pageNumber,
+          decoded.pageCount, static_cast<unsigned>(size));
+  return true;
 }
 
 #if defined(CROSSPOINT_TTF_READER)
@@ -273,6 +493,20 @@ bool ProgressManager::openBookTtf(const char* cachePath, uint16_t& spineIndex, u
     }
   }
   xSemaphoreGive(diskMutex_);
+#if defined(CROSSPOINT_TTF_READER)
+  // Publication failed but the decoded record is still live: its anchor and
+  // generation belong to this open, and the classic base pass already seeded
+  // the spine/page/count from the same fallback.
+  if (!gen && ttfLegacyFallbackApplied_) {
+    charOffset = legacyFallback_.visibleTextOffset;
+    generation = legacyFallback_.generation;
+    hasGeneration = true;
+    spineIndex = legacyFallback_.spineIndex;
+    pageNumber = legacyFallback_.pageNumber;
+    pageCount = legacyFallback_.pageCount;
+    gen = true;
+  }
+#endif
   if (gen) {
     xSemaphoreTake(stateMutex_, portMAX_DELAY);
     current_->spineIndex = spineIndex;

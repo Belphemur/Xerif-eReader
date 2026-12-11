@@ -201,7 +201,9 @@ class Section {
   std::optional<uint16_t> findAnchorDuringBuild(const std::string& anchor) const;
 
   // Get the page count from the section cache file without fully loading it.
-  std::optional<uint16_t> getCachedPageCount() const;
+  // When `spec` is supplied, a cache built under different render settings is
+  // rejected instead of returning a page count the renderer will not honour.
+  std::optional<uint16_t> getCachedPageCount(const ReaderRenderSpec* spec = nullptr) const;
 
   // Look up the page number for a synthetic paragraph index from XPath p[N].
   std::optional<uint16_t> getPageForParagraphIndex(uint16_t pIndex) const;

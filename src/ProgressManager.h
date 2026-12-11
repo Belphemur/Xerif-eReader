@@ -76,6 +76,12 @@ class ProgressManager {
   // implied by the record size); false = fresh book (outs are 0).
   bool openBook(const char* cachePath, uint16_t& spineIndex, uint16_t& pageNumber, uint16_t& pageCount,
                 uint32_t& visibleTextOffset);
+  // One-time repair for the upstream cache-key change: when `newCachePath` has
+  // no progress.bin but the pre-#4766 directory does, copy its cache tree and
+  // publish the original record bytes LAST so the normal open restores the
+  // exact shape. The legacy directory is never modified. Returns true only
+  // when the new progress record was published and verified.
+  bool migrateLegacyEpubCache(const char* bookPath, const char* cacheDir, const char* newCachePath);
 #if defined(CROSSPOINT_TTF_READER)
   // TTF-reader book open: same base restore, plus the generation-tagged
   // record fields when the 16-byte layout is on disk. Legacy (6/10-byte)
@@ -176,6 +182,16 @@ class ProgressManager {
   // detect that its snapshot belongs to a session that already ended.
   uint32_t bookGeneration_ = 0;
   char cachePath_[160] = {0};
+  // D1: a decoded legacy record whose publication failed stays available for
+  // the open that follows — under diskMutex_, never on the heap. openBook()
+  // consumes it only when the new key has no readable record, so a transient
+  // SD failure cannot turn a restored position into a fresh-book default.
+  Record legacyFallback_{};
+  bool legacyFallbackAvailable_ = false;
+  bool legacyFallbackHasGeneration_ = false;
+#if defined(CROSSPOINT_TTF_READER)
+  bool ttfLegacyFallbackApplied_ = false;
+#endif
   bool bookOpen_ = false;
   bool closing_ = false;      // closeBook() in progress: save()/saveTtf() reject updates
   bool writeQueued_ = false;  // worker owes a write
