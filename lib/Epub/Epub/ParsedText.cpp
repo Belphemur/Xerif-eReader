@@ -34,7 +34,7 @@ constexpr size_t RTL_PARAGRAPH_PROBE_WORDS = 3;
 // before giving up. 64 is a hedge for pathological cases like long numeric tokens.
 constexpr int RTL_PER_WORD_PROBE_DEPTH = 64;
 constexpr size_t MIN_JUSTIFY_GAPS = 3;
-// A justified gap never grows beyond twice the line's natural (scaled) space advance.
+// Added stretch never exceeds twice the line's natural (scaled) space advance.
 constexpr int MAX_JUSTIFY_STRETCH_FACTOR = 2;
 
 // Returns the first rendered codepoint of a word (skipping leading soft hyphens).
@@ -1596,7 +1596,12 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   int lineWordWidthSum = 0;
   size_t actualGapCount = 0;
   int totalNaturalGaps = 0;
-  int naturalSpaceAdvance = 0;
+  // Zero-width CJK gaps and attached spaces have no space advance of their own; the line's
+  // font supplies their cap reference so those gaps still justify when spaced gaps are absent.
+  int naturalSpaceAdvance =
+      lineWordCount == 0
+          ? 0
+          : scaleSpace(renderer.getSpaceAdvance(fontId, U' ', U' ', lineWordStyles[0]), wordSpacingPercent);
 
   for (size_t wordIdx = 0; wordIdx < lineWordCount; wordIdx++) {
     lineWordWidthSum += wordWidths[lastBreakAt + wordIdx];
@@ -1611,9 +1616,15 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
       totalNaturalGaps +=
           renderer.getKerning(fontId, lastCodepoint(lineWords[wordIdx - 1]), firstCodepoint(lineWords[wordIdx]),
                               lineWordStyles[wordIdx - 1], blockStyle.characterSpacing);
+      if (isStretchableSpace) {
+        // Attached space tokens are gaps but contribute kerning, not a space width, to the
+        // natural total. Measure their own advance for the cap without counting it twice.
+        naturalSpaceAdvance =
+            std::max(naturalSpaceAdvance,
+                     scaleSpace(renderer.getSpaceWidth(fontId, lineWordStyles[wordIdx - 1]), wordSpacingPercent));
+      }
     } else if (noSpaceBeforeVec[boundaryIdx]) {
       totalNaturalGaps += blockStyle.characterSpacing;
-      naturalSpaceAdvance = std::max(naturalSpaceAdvance, static_cast<int>(blockStyle.characterSpacing));
     } else {
       const int spaceAdvance =
           scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(lineWords[wordIdx - 1]),
@@ -1700,7 +1711,12 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     int reorderedWordWidthSum = 0;
     size_t reorderedGapCount = 0;
     int reorderedNaturalGaps = 0;
-    int reorderedNaturalSpaceAdvance = 0;
+    // Same line-font fallback as the standard path: CJK and attached-space gaps need a
+    // cap reference even when the reordered line has no ordinary space gap.
+    int reorderedNaturalSpaceAdvance =
+        reorderedStylesScratch.empty()
+            ? 0
+            : scaleSpace(renderer.getSpaceAdvance(fontId, U' ', U' ', reorderedStylesScratch[0]), wordSpacingPercent);
     for (size_t wordIdx = 0; wordIdx < reorderedWidthsScratch.size(); wordIdx++) {
       reorderedWordWidthSum += reorderedWidthsScratch[wordIdx];
       if (wordIdx > 0 && reorderedNoSpaceBeforeScratch[wordIdx]) {
@@ -1708,8 +1724,6 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
         // a stretchable gap for justified CJK/Korean text.
         reorderedGapCount++;
         reorderedNaturalGaps += blockStyle.characterSpacing;
-        reorderedNaturalSpaceAdvance =
-            std::max(reorderedNaturalSpaceAdvance, static_cast<int>(blockStyle.characterSpacing));
       } else if (wordIdx > 0 && !reorderedContinuesScratch[wordIdx]) {
         reorderedGapCount++;
         const int spaceAdvance =
@@ -1723,6 +1737,9 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
         if (reorderedWordsScratch[wordIdx] == " " && wordIdx + 1 < reorderedWidthsScratch.size() &&
             reorderedContinuesScratch[wordIdx + 1]) {
           reorderedGapCount++;
+          reorderedNaturalSpaceAdvance = std::max(
+              reorderedNaturalSpaceAdvance,
+              scaleSpace(renderer.getSpaceWidth(fontId, reorderedStylesScratch[wordIdx - 1]), wordSpacingPercent));
         }
         reorderedNaturalGaps += renderer.getKerning(fontId, lastCodepoint(reorderedWordsScratch[wordIdx - 1]),
                                                     firstCodepoint(reorderedWordsScratch[wordIdx]),

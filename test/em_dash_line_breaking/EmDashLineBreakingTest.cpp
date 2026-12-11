@@ -40,6 +40,19 @@ std::vector<Line> layout(const std::vector<const char*>& words, const bool hyphe
   return lines;
 }
 
+std::vector<Line> layoutParsed(ParsedText& text, const uint16_t width) {
+  GfxRenderer renderer;
+  std::vector<Line> lines;
+  text.layoutAndExtractLines(renderer, 0, width, [&](std::unique_ptr<TextBlock> block, auto) {
+    auto& line = lines.emplace_back();
+    for (uint16_t i = 0; i < block->wordCount(); ++i) {
+      line.words.emplace_back(block->wordText(i));
+      line.xpos.push_back(block->wordXpos(i));
+    }
+  });
+  return lines;
+}
+
 std::vector<std::vector<std::string>> wordsOf(const std::vector<Line>& lines) {
   std::vector<std::vector<std::string>> result;
   result.reserve(lines.size());
@@ -91,6 +104,41 @@ TEST(JustifyStretch, DenseLineKeepsUncappedLayout) {
   ASSERT_EQ(lines[0].words.size(), 5u);
   // 5 x 32 px words and 4 x 4 px spaces leave 4 px: four gaps still receive 1 px each.
   EXPECT_EQ(lines[0].xpos, (std::vector<int16_t>{0, 37, 74, 111, 148}));
+}
+
+TEST(JustifyStretch, CjkGapsUseFontSpaceCapWithoutLiteralSpaces) {
+  BlockStyle style;
+  style.alignment = CssTextAlign::Justify;
+  style.textIndentDefined = true;
+  ParsedText text(false, false, style, 0);
+  text.addWord("漢字漢字", EpdFontFamily::REGULAR);
+  text.addWord("tailtail", EpdFontFamily::REGULAR);
+  const auto lines = layoutParsed(text, 60);
+  ASSERT_EQ(lines.size(), 3u);
+  ASSERT_EQ(lines[0].words.size(), 4u);
+  // Four 8 px CJK tokens with zero-width gaps leave 28 px. The font's scaled 4 px
+  // space is the cap reference, so each of the three gaps takes 8 px, not zero.
+  EXPECT_EQ(lines[0].xpos, (std::vector<int16_t>{0, 16, 32, 48}));
+}
+
+TEST(JustifyStretch, AttachedSpacesUseFontSpaceCap) {
+  BlockStyle style;
+  style.alignment = CssTextAlign::Justify;
+  style.textIndentDefined = true;
+  ParsedText text(false, false, style, 0);
+  for (int i = 0; i < 3; ++i) {
+    text.addWord("aaaa", EpdFontFamily::REGULAR, false, i > 0);
+    text.addWord(" ", EpdFontFamily::REGULAR, false, true);
+  }
+  text.addWord("aaaa", EpdFontFamily::REGULAR, false, true);
+  text.addWord("tailtail", EpdFontFamily::REGULAR);
+  const auto lines = layoutParsed(text, 170);
+  ASSERT_EQ(lines.size(), 2u);
+  ASSERT_EQ(lines[0].words.size(), 7u);
+  // The three attached 4 px space tokens are the only gaps: 8 px of capped stretch
+  // on each makes a 12 px gap and places the visible words at 0, 44, 88 and 132 px.
+  const std::vector<int16_t> visibleXpos{lines[0].xpos[0], lines[0].xpos[2], lines[0].xpos[4], lines[0].xpos[6]};
+  EXPECT_EQ(visibleXpos, (std::vector<int16_t>{0, 44, 88, 132}));
 }
 
 TEST(EmDashLineBreaking, HyphenationOffSplitsAcrossLines) {
@@ -259,6 +307,26 @@ TEST(PartialLineLayout, SparseLastEmittedLineStaysRaggedWhenMoreTextRemains) {
           // One gap is below the floor: the partial line keeps natural spacing
           // even though the paragraph is justified and more text remains.
           EXPECT_EQ(line->wordXpos(1), 28);
+        },
+        true, 0, 100, 1);
+  }
+}
+
+TEST(PartialLineLayout, DenseBoundedLineStillJustifiesWhenMoreTextRemains) {
+  for (const bool hyphenation : {false, true}) {
+    GfxRenderer renderer;
+    ParsedText text(hyphenation, false, BlockStyle{}, 0);
+    for (const char* word : {"aaaa", "aaaa", "aaaa", "aaaa", "tail"}) text.addWord(word, EpdFontFamily::REGULAR);
+    text.layoutAndExtractLines(
+        renderer, 0, 170,
+        [&](std::unique_ptr<TextBlock> line, auto) {
+          ASSERT_EQ(line->wordCount(), 4);
+          // Three gaps clear the floor, and the line is not the paragraph's last:
+          // a 2x-capped stretch of 8 px per gap must still be applied.
+          EXPECT_EQ(line->wordXpos(0), 0);
+          EXPECT_EQ(line->wordXpos(1), 44);
+          EXPECT_EQ(line->wordXpos(2), 88);
+          EXPECT_EQ(line->wordXpos(3), 132);
         },
         true, 0, 100, 1);
   }
