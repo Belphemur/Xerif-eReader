@@ -5,7 +5,7 @@ folder — **do not hand-edit**; edit the record, then run
 `python3 scripts/build_design_index.py`. The repo-root `AGENTS.md` links
 here and is not updated per record.
 
-**61 top-level records.** One file per decision
+**62 top-level records.** One file per decision
 (`YYYY-MM-DD-topic.md`); the date+slug is the identity — never renumber
 or reuse one. A superseding decision is a NEW record that flips the old
 one's Status to superseded; accepted records are never rewritten in
@@ -61,6 +61,7 @@ way it is.
 | [2026-12-02-cover-cache-lifecycle.md](2026-12-02-cover-cache-lifecycle.md) | Cover Cache Lifecycle — Show the Old, Regenerate in the Background on Open | 2026-12-02 |
 | [2026-12-02-css-psram-heap-gate.md](2026-12-02-css-psram-heap-gate.md) | CSS parsing: PSRAM-first allocation and routed-pool heap gate | 2026-12-02 |
 | [2026-12-02-memory-routing-bounded-containers.md](2026-12-02-memory-routing-bounded-containers.md) | Memory routing — one allocation funnel, bounded containers (analysis-driven) | 2026-12-02 |
+| [2026-12-11-justify-stretch-floor-cap.md](2026-12-11-justify-stretch-floor-cap.md) | Justify stretch: gap floor + stretch cap (sparse-line spacing fix) | 2026-12-11 |
 
 ## Draft / pending
 
