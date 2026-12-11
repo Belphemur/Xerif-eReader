@@ -357,6 +357,63 @@ TEST_F(ProgressMigrationTest, WriteFailureLeavesRetryPossible) {
   EXPECT_EQ(page, 11u);
 }
 
+TEST_F(ProgressMigrationTest, PublicationFailureStillRestoresTheLegacyPosition) {
+  const std::string legacyRecord = encodedRecord(true, false, 6, 13, 40, 4321, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.failWriteCount = 1;
+
+  ASSERT_FALSE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+  EXPECT_EQ(Storage.files.count(kNewDir + "/progress.bin"), 0u);
+
+  // D1 §3: the cache copy and the record write are optional; a restored
+  // position is not. A later save republishes it under the new key.
+  uint16_t spine = 0, page = 0, count = 0;
+  uint32_t offset = 0;
+  ASSERT_TRUE(progressManager.openBook(kNewDir.c_str(), spine, page, count, offset));
+  EXPECT_EQ(spine, 6u);
+  EXPECT_EQ(page, 13u);
+  EXPECT_EQ(count, 40u);
+  EXPECT_EQ(offset, 4321u);
+  ASSERT_TRUE(progressManager.saveNow(kNewDir.c_str(), spine, page, count, true, offset));
+  EXPECT_EQ(Storage.files.at(kNewDir + "/progress.bin"), legacyRecord);
+  progressManager.closeBook();
+
+  // The in-memory fallback is single-use and book-scoped.
+  uint16_t otherSpine = 0, otherPage = 0, otherCount = 0;
+  uint32_t otherOffset = 0;
+  EXPECT_FALSE(progressManager.openBook("/cache/epub_other", otherSpine, otherPage, otherCount, otherOffset));
+}
+
+TEST_F(ProgressMigrationTest, NonCanonicalRecordLengthsAreRefused) {
+  for (const size_t len : {7u, 11u, 15u}) {
+    // Truncate a 16-byte generation record so each length really differs.
+    const std::string legacyRecord = encodedRecord(false, true, 4, 8, 20, 0, 999, 77).substr(0, len);
+    seedLegacyDir(legacyRecord);
+    EXPECT_FALSE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()))
+        << "length " << len;
+    EXPECT_EQ(Storage.files.count(kNewDir + "/progress.bin"), 0u) << "length " << len;
+    EXPECT_EQ(Storage.files.at(kLegacyDir + "/progress.bin"), legacyRecord) << "length " << len;
+    uint16_t spine = 0, page = 0, count = 0;
+    uint32_t offset = 0;
+    EXPECT_FALSE(progressManager.openBook(kNewDir.c_str(), spine, page, count, offset)) << "length " << len;
+  }
+}
+
+TEST_F(ProgressMigrationTest, FailedCachePublishDoesNotLeaveAStagedFile) {
+  const std::string legacyRecord = encodedRecord(false, false, 7, 3, 20, 0, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.mkdir((kLegacyDir + "/sections").c_str());
+  Storage.files[kLegacyDir + "/sections/0.bin"] = "section-cache";
+  Storage.failReplaceCount = 1;
+
+  // The optional cache copy loses its race with the SD card, but the position
+  // is still published and the partial stage must not consume card space.
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+  EXPECT_EQ(Storage.files.count(kNewDir + "/sections/0.bin"), 0u);
+  EXPECT_EQ(Storage.files.count(kNewDir + "/sections/0.bin.tmp"), 0u);
+  EXPECT_EQ(Storage.files.at(kNewDir + "/progress.bin"), legacyRecord);
+}
+
 TEST_F(ProgressMigrationTest, PartialTreeDoesNotOverwriteExistingFiles) {
   const std::string legacyRecord = encodedRecord(false, false, 1, 2, 20, 0, 0, 0);
   seedLegacyDir(legacyRecord);

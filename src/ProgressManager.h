@@ -182,6 +182,16 @@ class ProgressManager {
   // detect that its snapshot belongs to a session that already ended.
   uint32_t bookGeneration_ = 0;
   char cachePath_[160] = {0};
+  // D1: a decoded legacy record whose publication failed stays available for
+  // the open that follows — under diskMutex_, never on the heap. openBook()
+  // consumes it only when the new key has no readable record, so a transient
+  // SD failure cannot turn a restored position into a fresh-book default.
+  Record legacyFallback_{};
+  bool legacyFallbackAvailable_ = false;
+  bool legacyFallbackHasGeneration_ = false;
+#if defined(CROSSPOINT_TTF_READER)
+  bool ttfLegacyFallbackApplied_ = false;
+#endif
   bool bookOpen_ = false;
   bool closing_ = false;      // closeBook() in progress: save()/saveTtf() reject updates
   bool writeQueued_ = false;  // worker owes a write
