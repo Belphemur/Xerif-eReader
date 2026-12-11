@@ -4135,10 +4135,14 @@ void EpubReaderActivity::renderBookTtf() {
     ttfSpine = currentSpineIndex;
     ttfPage = -1;
     ttfPageCount = 0;
-    if (pendingRestoreTarget_.origin != PendingTarget::Origin::Reflow) {
+    const bool boundaryLastPage = pendingRestoreTarget_.kind == PendingTarget::LastPage &&
+                                  pendingRestoreTarget_.origin == PendingTarget::OriginNone;
+    if (pendingRestoreTarget_.origin != PendingTarget::Origin::Reflow && !boundaryLastPage) {
       // Position targets (saved record, jump, anchor, seed) are bound to the
       // chapter they were derived in; a reflow target survives the transition
-      // because the char anchor below still maps in the rebuilt chapter.
+      // because the char anchor below still maps in the rebuilt chapter. A
+      // toolbar Previous target is armed AFTER leaving the old chapter and
+      // intentionally names the one being entered.
       pendingRestoreTarget_ = {};
     }
     if (pendingRestoreTarget_.kind != PendingTarget::CharOffset) {
@@ -7527,12 +7531,52 @@ void EpubReaderActivity::handleOverlayInput() {
         focusedTool = routed.value;
         openOverlay(toolOverlay(focusedTool));
         return;
-      case ReaderToolbarUi::Event::PrevChapter:
-        gotoSpine(currentSpineIndex - 1);
+      case ReaderToolbarUi::Event::PrevChapter: {
+        const int targetSpine = currentSpineIndex - 1;
+        // Only the at-page-0 edge crosses backwards into the previous
+        // chapter's end; a mid-chapter Previous keeps the chapter-start jump.
+        const bool atChapterStart =
+            chapter_boundary::previousChapterLanding(chapterPosition().pageIndex, std::nullopt).fromEnd;
+        if (!atChapterStart || currentSpineIndex <= 0) {
+          gotoSpine(targetSpine);
+          return;
+        }
+#if defined(CROSSPOINT_TTF_READER)
+        if (ttf_) {
+          RenderLock lock;
+          clearDeferredReposition();
+          pendingPageJump.reset();
+          ttfRestoreLastPage = false;
+          currentSpineIndex = targetSpine;
+          nextPageNumber = 0;
+          section.reset();
+          // Reuse the saved-position funnel: LastPage waits for the target
+          // chapter's total, then resolves to its final built page.
+          pendingRestoreTarget_ = {PendingTarget::LastPage, 0, 0, 0, PendingTarget::OriginNone};
+          requestUpdate();
+          return;
+        }
+#endif
+        std::optional<uint16_t> cachedCount;
+        if (epub) {
+          Section probe(epub, targetSpine, renderer);
+          cachedCount = probe.getCachedPageCount();
+        }
+        const chapter_boundary::Landing landing =
+            chapter_boundary::previousChapterLanding(chapterPosition().pageIndex, cachedCount);
+        gotoSpine(targetSpine);
+        nextPageNumber = landing.pageIndex;
+        if (cachedCount) cachedChapterTotalPageCount = *cachedCount;
         return;
-      case ReaderToolbarUi::Event::NextChapter:
-        gotoSpine(currentSpineIndex + 1);
+      }
+      case ReaderToolbarUi::Event::NextChapter: {
+        const int fromSpine = currentSpineIndex;
+        gotoSpine(fromSpine + 1);
+        // Forward into a chapter still lands at its start; an out-of-range
+        // Next must not reset the chapter already on screen.
+        if (currentSpineIndex != fromSpine) nextPageNumber = chapter_boundary::nextChapterLanding();
         return;
+      }
       case ReaderToolbarUi::Event::Scrub:
         gotoSpine(static_cast<int>((static_cast<float>(routed.permille) / 1000.0f) *
                                        static_cast<float>(epub->getSpineItemsCount() - 1) +
