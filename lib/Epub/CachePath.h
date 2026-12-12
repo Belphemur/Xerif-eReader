@@ -14,15 +14,17 @@ inline std::string epubCacheKey(const std::string& filepath) {
 }
 
 inline std::string makeEpubCachePath(const std::string& filepath, const std::string& cacheDir,
-                                     const std::string& identitySourcePath) {
+                                     const std::string& identitySourcePath, bool* identityRead = nullptr) {
   uint64_t fileSize = 0;
   uint32_t modificationTime = 0;
-  if (HalFile source = Storage.open(identitySourcePath.c_str())) {
+  HalFile source = Storage.open(identitySourcePath.c_str());
+  if (source) {
     fileSize = source.fileSize64();
     modificationTime = source.modificationTime();
   } else {
     LOG_ERR("EBP", "Could not open book to identify cache: %s", identitySourcePath.c_str());
   }
+  if (identityRead) *identityRead = static_cast<bool>(source);
 
   return cacheDir + "/epub_" + epubCacheKey(filepath) + "_" + std::to_string(fileSize) + "_" +
          std::to_string(modificationTime);

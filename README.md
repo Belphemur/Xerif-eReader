@@ -538,10 +538,10 @@ clear or re-key matching caches; manual SD-card edits may leave stale cache dire
 behind.
 
 CrossPoint 2.0.0 stores bookmarks and clippings outside the book cache, so they stay
-available after an upgrade. CrossPoint cannot tell which file created an older
-`epub_<hash>` cache. It rebuilds the cache without restoring the old reading position.
-Replacing a book outside CrossPoint selects a new cache when the file size or
-modification time changes.
+available after an upgrade. Xerif restores an older book's reading position and
+cached chapters into the current cache key on first open, and keeps the old cache
+until the copy is verified. Chapter layout may be rebuilt once. Replacing a book
+outside Xerif selects a new cache when the file size or modification time changes.
 
 To remove old caches, use **Clear Reading Cache** in reader settings. This clears all
 saved reading positions, but keeps bookmarks and clippings. Do not delete `/.crosspoint`

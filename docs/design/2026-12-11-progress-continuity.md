@@ -138,3 +138,9 @@ into a chapter → its start; backward into a chapter → its end.
   migration.
 - Upstream-regression posture: minimal fork delta in upstream-touched
   files, documented here so the next sync knows what is fork-only.
+- Upstream sync 2026-12-12 (#4789, `e204e6860`): upstream added
+  `Epub::findCachePath()` that deletes `sections/` and renames the path-only
+  folder to the size+date key. That destroys D1's retry source, so the fork
+  adopts the API shape and call sites but implements the lookup read-only;
+  D1 remains the only legacy-cache migration. The fallback to a path-only
+  cache for an unreadable book is kept.

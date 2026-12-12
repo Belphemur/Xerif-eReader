@@ -30,8 +30,19 @@
 #include "Epub/parsers/TocNcxParser.h"
 
 std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
-                                const std::string& identitySourcePath) {
-  return makeEpubCachePath(filepath, cacheDir, identitySourcePath);
+                                const std::string& identitySourcePath, bool* identityRead) {
+  return makeEpubCachePath(filepath, cacheDir, identitySourcePath, identityRead);
+}
+
+std::string Epub::findCachePath(const std::string& filepath, const std::string& cacheDir) {
+  bool identityRead = false;
+  const std::string path = makeCachePath(filepath, cacheDir, filepath, &identityRead);
+  if (identityRead || Storage.exists(path.c_str())) return path;
+  // An unread book gives a "_0_0" key; keep its older cache reachable.
+  // No folder move here: ProgressManager copies progress and caches into the
+  // new key and keeps the legacy dir for retries (2026-12-11 D1).
+  const std::string legacy = makeLegacyEpubCachePath(filepath, cacheDir);
+  return Storage.exists(legacy.c_str()) ? legacy : path;
 }
 
 // Stream chunk size for readItemContentsToStream. On PSRAM boards (excluding X4C,
@@ -44,7 +55,7 @@ constexpr size_t kStreamChunkSize = 1024;
 #endif
 
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
-  cachePath = makeCachePath(this->filepath, cacheDir, this->filepath);
+  cachePath = findCachePath(this->filepath, cacheDir);
 }
 
 bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) const {

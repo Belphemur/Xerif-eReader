@@ -63,8 +63,14 @@ class Epub {
   CssParser::ParseResult parseCssFiles(CssParser::CacheStatus existingCacheStatus) const;
 
  public:
+  // Computes the cache key only; never creates or moves a cache folder.
+  // identityRead reports whether the size and date came from the book.
   static std::string makeCachePath(const std::string& filepath, const std::string& cacheDir,
-                                   const std::string& identitySourcePath);
+                                   const std::string& identitySourcePath, bool* identityRead = nullptr);
+  // Cache of the book now at filepath. The one-time legacy migration belongs
+  // to ProgressManager, so this only resolves the key (or the legacy path
+  // when the book cannot be read).
+  static std::string findCachePath(const std::string& filepath, const std::string& cacheDir);
   explicit Epub(std::string filepath, const std::string& cacheDir);
   ~Epub() = default;
   std::string& getBasePath() { return contentBasePath; }
