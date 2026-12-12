@@ -281,7 +281,8 @@ class FibpPrefetchWorker {
   std::vector<uint16_t> queue_;  // pending spine indices (worker-local)
   uint16_t queueCursor_ = 0;     // next index into queue_ to consider
   uint32_t sessionGen_ = 0;      // generation the current pass builds under
-  uint16_t lastPages_ = 0;       // telemetry: pages of the last build
+  uint16_t lastPages_ = 0;       // telemetry: pages of the last build (also the chain predicate's input)
+  uint16_t chainDepth_ = 0;      // bounded short-chapter chain depth (reset in replan)
   // Live indexing progress for the reader's page-count estimate while the
   // worker holds a resume claim (0 when idle). Worker-task written, reader
   // polled — relaxed is fine for a display estimate.

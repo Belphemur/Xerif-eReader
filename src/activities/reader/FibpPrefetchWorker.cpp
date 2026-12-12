@@ -287,7 +287,7 @@ bool FibpPrefetchWorker::begin(const BeginContext& ctx) {
   params_.font = &chain_;
 
   queue_.clear();
-  queue_.reserve(fibp::kPrefetchLookaheadSpines);
+  queue_.reserve(fibp::kPrefetchLookaheadSpines + fibp::kShortChapterChainMaxSpines);
   failed_.assign(spineCount_, 0);
   queueCursor_ = 0;
 
@@ -691,6 +691,21 @@ void FibpPrefetchWorker::run() {
     if (r == ChapterRun::Failed) failed_[spine] = 1;
     // Cancelled just falls through: the loop head re-seeds or exits.
     vTaskDelay(pdMS_TO_TICKS(kSpineDelayMs));
+    // Short-chapter chain (ADR 2026-12-11): a completed short chapter has no
+    // reading time to hide the following build behind, so feed the SAME loop
+    // one more spine (single-entry window) until the budget is spent. Every
+    // downstream gate (cancel/gen, resume priority, skip rules, claim, heap,
+    // publish-wait, yield) stays exactly as it is for a planned spine.
+    if (r == ChapterRun::Completed && fibp::shouldChainPrefetch(lastPages_, chainDepth_)) {
+      const uint16_t next = static_cast<uint16_t>((static_cast<uint32_t>(spine) + 1) % spineCount_);
+      queue_.resize(1);
+      queue_[0] = next;
+      queueCursor_ = 0;
+      ++chainDepth_;
+      LOG_DBG("PREF", "chaining into s%u (prev pages=%u depth=%u)", static_cast<unsigned>(next),
+              static_cast<unsigned>(lastPages_), static_cast<unsigned>(chainDepth_));
+      continue;
+    }
   }
 
   running_.store(false, std::memory_order_release);
@@ -713,6 +728,7 @@ uint16_t FibpPrefetchWorker::replan(const uint32_t generation) {
   const uint16_t n = fibp::buildQueue(spineCount_, notified, queue_.data(), fibp::kPrefetchLookaheadSpines);
   queue_.resize(n);
   queueCursor_ = 0;
+  chainDepth_ = 0;
   return notified;
 }
 
@@ -771,6 +787,7 @@ ChapterRun FibpPrefetchWorker::buildSpine(const uint16_t spine, const uint32_t g
     uint32_t pages = 0;
     if (runtime_->openChapterCache(spine, generation) == BookStatus::Ok) {
       pages = runtime_->availablePageCount(spine);
+      lastPages_ = static_cast<uint16_t>(pages);
     }
     runtime_->closeChapterCache();
     char href[64] = {};
