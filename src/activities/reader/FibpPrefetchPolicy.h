@@ -41,6 +41,16 @@ constexpr uint16_t kPrefetchLookaheadSpines = 1;
 // chapter; closing/reopening let the idle worker drain. 2026-10-04.)
 constexpr uint16_t kShortChapterImmediatePrefetchPages = 10;
 constexpr uint8_t kPrefetchRemainingPercent = 15;
+
+// After a COMPLETED build: chain into the next spine only when the chapter we
+// just indexed was SHORT (its own length leaves no reading time to hide the
+// following build behind) and the chain budget is not spent. Chained chapters
+// are settled caches, so their page counts are final by construction.
+constexpr uint16_t kShortChapterChainMaxSpines = 3;  // owner-vetoable
+
+inline bool shouldChainPrefetch(const uint16_t builtPages, const uint16_t chainDepth) {
+  return builtPages > 0 && builtPages < kShortChapterImmediatePrefetchPages && chainDepth < kShortChapterChainMaxSpines;
+}
 // page == the 0-based current page inside the chapter; pageCount == 0 (unknown)
 // never triggers. The remaining-threshold uses ceil so the 1-page-remaining edge
 // fires even for tiny page counts.
