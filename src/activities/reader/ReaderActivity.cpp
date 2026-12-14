@@ -36,6 +36,10 @@ ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedIn
 
 std::unique_ptr<ReaderActivity> ReaderActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                        std::string path, const bool allowFastInitialRefresh) {
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  const uint32_t profCtorStartMs = millis();
+  LOG_INF("PROF", "phase=reader_ctor start");
+#endif
   // ActivityManager requires heap ownership; each branch allocates exactly one screen-lifetime object.
   std::unique_ptr<ReaderActivity> activity;
   if (FsHelpers::hasXtcExtension(path)) {
@@ -47,6 +51,9 @@ std::unique_ptr<ReaderActivity> ReaderActivity::create(GfxRenderer& renderer, Ma
   if (!activity) {
     LOG_ERR("READER", "OOM: reader activity");
   }
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  LOG_INF("PROF", "phase=reader_ctor dur=%lu", static_cast<unsigned long>(millis() - profCtorStartMs));
+#endif
   return activity;
 }
 
@@ -89,6 +96,10 @@ void ReaderActivity::onEnter() {
     APP_STATE.saveToFile();
   }
 
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  const uint32_t profFontEnsureStartMs = millis();
+  LOG_INF("PROF", "phase=font_ensure start");
+#endif
   {
     RenderLock lock;
     sdFontSystem.ensureLoaded(renderer);
@@ -96,6 +107,9 @@ void ReaderActivity::onEnter() {
     freeink::book::ttfUiFallback.update(renderer);
 #endif
   }
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  LOG_INF("PROF", "phase=font_ensure dur=%lu", static_cast<unsigned long>(millis() - profFontEnsureStartMs));
+#endif
   applyInitialOrientation();
 
   if (!loadBook()) {

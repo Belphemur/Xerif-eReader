@@ -1032,8 +1032,17 @@ bool EpubReaderActivity::loadBook() {
     const std::string ttfCacheDir = epub->getCachePath() + "/ficache";
     // The decrypt callback ctx is owned by epub; ttf_ is torn down first
     // (onExit and the destructor both reset it before epub).
-    if (!ttf_->open(bookPath.c_str(), ttfCacheDir.c_str(), epub->protectionByteDecrypt(),
-                    epub->protectionByteContext())) {
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+    const uint32_t profTtfOpenStartMs = millis();
+    LOG_INF("PROF", "phase=ttf_open start");
+#endif
+    const bool ttfOpened =
+        ttf_->open(bookPath.c_str(), ttfCacheDir.c_str(), epub->protectionByteDecrypt(), epub->protectionByteContext());
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+    LOG_INF("PROF", "phase=ttf_open dur=%lu ok=%d", static_cast<unsigned long>(millis() - profTtfOpenStartMs),
+            ttfOpened ? 1 : 0);
+#endif
+    if (!ttfOpened) {
       LOG_ERR("ERS", "TTF runtime open failed — using legacy reader path");
       ttf_.reset();
     } else {
@@ -1067,8 +1076,16 @@ bool EpubReaderActivity::loadBook() {
 #if defined(CROSSPOINT_TTF_READER)
   if (ttf_) {
     bool ttfHasGeneration = false;
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+    const uint32_t profProgressStartMs = millis();
+    LOG_INF("PROF", "phase=progress_load start");
+#endif
     progressLoaded = progressManager.openBookTtf(epub->getCachePath().c_str(), savedSpine, savedPage, savedPageCount,
                                                  ttfSavedCharOffset, ttfSavedGeneration, ttfHasGeneration);
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+    LOG_INF("PROF", "phase=progress_load dur=%lu loaded=%d", static_cast<unsigned long>(millis() - profProgressStartMs),
+            progressLoaded ? 1 : 0);
+#endif
     if (progressLoaded) {
       const int spineCount = epub->getSpineItemsCount();
       // Design §3, §10 amendment 11: the charOffset anchor is authoritative
@@ -3055,7 +3072,20 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     loadFailurePopup.processRender(renderer, mappedInput);
     return;
   }
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  // The first completed paint is the wake path's readability boundary; the
+  // render wrapper runs again for every later frame, so log it once.
+  const bool profFirstPaint = lastRenderCompleteMs == 0;
+  const uint32_t profFirstRenderStartMs = millis();
+  if (profFirstPaint) LOG_INF("PROF", "phase=first_render start");
+#endif
   ReaderActivity::render(std::move(lock));
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  if (profFirstPaint && lastRenderCompleteMs != 0) {
+    LOG_INF("PROF", "phase=first_render dur=%lu spine=%d",
+            static_cast<unsigned long>(millis() - profFirstRenderStartMs), currentSpineIndex);
+  }
+#endif
 }
 
 bool EpubReaderActivity::remoteShortcut(const bool readerMenu) {
