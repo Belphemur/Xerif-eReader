@@ -80,6 +80,11 @@ class HalStorage {
   bool remove(const char* path) { return path != nullptr && files.erase(path) != 0; }
   bool rename(const char* from, const char* to) {
     if (from == nullptr || to == nullptr) return false;
+    // Test control: injected directory-rename failure (fails once).
+    if (failRenameCount > 0) {
+      --failRenameCount;
+      return false;
+    }
     // Test control: injected publish failure (rename fails once).
     if (failReplaceCount > 0) {
       --failReplaceCount;
@@ -89,6 +94,26 @@ class HalStorage {
     if (it == files.end()) return false;
     // SdFat refuses an existing destination (O_EXCL): callers must remove first.
     if (files.count(to) != 0) return false;
+    // Directory rename moves the subtree too (real FAT semantics).
+    if (it->second == kStubDirectoryMarker) {
+      const std::string fromPrefix = std::string(from) + "/";
+      const std::string toPrefix = std::string(to) + "/";
+      std::vector<std::pair<std::string, std::string>> moves;
+      for (const auto& [path, bytes] : files) {
+        (void)bytes;
+        if (path.compare(0, fromPrefix.size(), fromPrefix) != 0) continue;
+        const std::string target = toPrefix + path.substr(fromPrefix.size());
+        if (files.count(target) != 0) return false;
+        moves.emplace_back(path, target);
+      }
+      for (const auto& [oldPath, newPath] : moves) {
+        files[newPath] = std::move(files[oldPath]);
+      }
+      for (const auto& [oldPath, newPath] : moves) {
+        (void)newPath;
+        files.erase(oldPath);
+      }
+    }
     files[to] = std::move(it->second);
     files.erase(from);
     return true;
@@ -120,6 +145,8 @@ class HalStorage {
   // Publish (replaceFile) failure counter: makes the final rename fail once
   // per counter tick, after the destination was already removed.
   int failReplaceCount = 0;
+  // Directory-rename failure counter (rename-first migration fallback tests).
+  int failRenameCount = 0;
 
  private:
   HalStorage() = default;

@@ -38,9 +38,10 @@ constexpr size_t WORKER_STACK_BYTES = 6144;
 constexpr char WORKER_TASK_NAME[] = "progress_mgr";
 constexpr char MUTEX_TAG[] = "PRG";
 
-// Cache migration copies staged files (<dest>.tmp -> dest) so an interrupted
-// copy leaves a missing destination, not a torn cache. The legacy directory is
-// only ever read; it remains the source of truth until the new record is live.
+// Copy fallback stages files (<dest>.tmp -> dest) so an interrupted copy leaves
+// a missing destination, not a torn cache. The legacy directory is only ever
+// read on this path; it remains the source of truth until the new record is
+// live. The rename path moves the legacy directory itself into the new key.
 constexpr size_t kMigrationCopyChunk = 1024;
 
 bool ensureDirectoryExists(const std::string& path) {
@@ -52,7 +53,43 @@ bool ensureDirectoryExists(const std::string& path) {
   return true;
 }
 
-bool copyCacheFile(const std::string& from, const std::string& to) {
+struct CopyProgress {
+  ProgressManager::MigrationProgressFn fn = nullptr;
+  void* ctx = nullptr;
+  size_t done = 0;
+  size_t total = 0;
+
+  void report() const {
+    if (fn != nullptr) fn(ctx, done, total);
+  }
+};
+
+// Total bytes copyCacheTree() will actually copy (existing destinations are
+// skipped by copyCacheFile): lets the optional callback report a real percent.
+void measureCacheTree(const std::string& from, const std::string& to, size_t& total) {
+  HalFile dir = Storage.open(from.c_str());
+  if (!dir || !dir.isDirectory()) return;
+  for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    char name[256] = {};
+    const size_t nameLen = entry.getName(name, sizeof(name));
+    if (nameLen == 0 || nameLen >= sizeof(name)) return;
+    const bool isDir = entry.isDirectory();
+    const uint64_t fileSize = entry.fileSize64();
+    entry.close();
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, "progress.bin") == 0) continue;
+    const size_t len = strlen(name);
+    if (len >= 4 && strcmp(name + len - 4, ".tmp") == 0) continue;
+    const std::string childFrom = from + "/" + name;
+    const std::string childTo = to + "/" + name;
+    if (isDir) {
+      measureCacheTree(childFrom, childTo, total);
+    } else if (!Storage.exists(childTo.c_str())) {
+      total += static_cast<size_t>(fileSize);
+    }
+  }
+}
+
+bool copyCacheFile(const std::string& from, const std::string& to, CopyProgress* progress = nullptr) {
   // A partially migrated tree can already contain some files: never replace
   // them, they may have been written by this firmware after the key change.
   if (Storage.exists(to.c_str())) return true;
@@ -88,6 +125,10 @@ bool copyCacheFile(const std::string& from, const std::string& to) {
         LOG_ERR(MUTEX_TAG, "Failed staging migrated cache file: %s", staged.c_str());
         return false;
       }
+      if (progress != nullptr) {
+        progress->done += static_cast<size_t>(n);
+        progress->report();
+      }
     }
     out.flush();
     if (!out.close()) {
@@ -104,7 +145,7 @@ bool copyCacheFile(const std::string& from, const std::string& to) {
   return true;
 }
 
-bool copyCacheTree(const std::string& from, const std::string& to) {
+bool copyCacheTree(const std::string& from, const std::string& to, CopyProgress* progress = nullptr) {
   if (!ensureDirectoryExists(to)) return false;
   HalFile dir = Storage.open(from.c_str());
   if (!dir || !dir.isDirectory()) {
@@ -126,8 +167,8 @@ bool copyCacheTree(const std::string& from, const std::string& to) {
     const std::string childFrom = from + "/" + name;
     const std::string childTo = to + "/" + name;
     if (isDir) {
-      if (!copyCacheTree(childFrom, childTo)) return false;
-    } else if (!copyCacheFile(childFrom, childTo)) {
+      if (!copyCacheTree(childFrom, childTo, progress)) return false;
+    } else if (!copyCacheFile(childFrom, childTo, progress)) {
       return false;
     }
   }
@@ -159,6 +200,62 @@ ProgressManager::Record fallbackRecordFor(const ProgressRecord& decoded) {
     rec.hasOffset = true;
   }
   return rec;
+}
+
+struct LegacyMigrationPlan {
+  std::string newPath;
+  std::string newRecord;
+  std::string legacyPath;
+  std::string legacyRecord;
+  uint8_t bytes[progress_record::kSizeGeneration] = {};
+  size_t size = 0;
+  ProgressRecord decoded;
+};
+
+// Single eligibility implementation shared by willMigrateLegacyCache() and
+// migrateLegacyEpubCache(). Side-effect free: reads and decodes the legacy
+// record, never creates/renames/writes. Fills `plan` when non-null.
+bool inspectLegacyMigration(const char* bookPath, const char* cacheDir, const char* newCachePath,
+                            LegacyMigrationPlan* plan) {
+  if (bookPath == nullptr || cacheDir == nullptr || newCachePath == nullptr) return false;
+  const std::string newPath = newCachePath;
+  const std::string newRecord = newPath + "/progress.bin";
+  if (Storage.exists(newRecord.c_str())) return false;  // the new record IS the migration marker
+
+  const std::string legacyPath = makeLegacyEpubCachePath(bookPath, cacheDir);
+  if (legacyPath == newPath) return false;
+  const std::string legacyRecord = legacyPath + "/progress.bin";
+  HalFile f;
+  if (!Storage.openFileForRead(MUTEX_TAG, legacyRecord, f)) return false;
+  uint8_t bytes[progress_record::kSizeGeneration] = {};
+  const size_t size = static_cast<size_t>(f.fileSize64());
+  // decode() deliberately salvages any unknown length as a 6-byte base record;
+  // migration must not bless a truncated 10/16-byte record as the canonical
+  // marker. Only the three written layouts are eligible (D1 contract 2).
+  const bool canonicalSize = size == progress_record::kSizeBase || size == progress_record::kSizeOffset ||
+                             size == progress_record::kSizeGeneration;
+  if (!canonicalSize || f.read(bytes, size) != static_cast<int>(size)) {
+    LOG_ERR(MUTEX_TAG, "Unreadable legacy progress record: %s", legacyRecord.c_str());
+    return false;
+  }
+  f.close();
+  // decode() keys on length: a 10-byte offset record and a 16-byte generation
+  // record must never be conflated.
+  ProgressRecord decoded;
+  if (progress_record::decode(bytes, size, decoded) != size) {
+    LOG_ERR(MUTEX_TAG, "Ignoring malformed legacy progress record: %s", legacyRecord.c_str());
+    return false;
+  }
+  if (plan != nullptr) {
+    plan->newPath = newPath;
+    plan->newRecord = newRecord;
+    plan->legacyPath = legacyPath;
+    plan->legacyRecord = legacyRecord;
+    plan->size = size;
+    memcpy(plan->bytes, bytes, size);
+    plan->decoded = decoded;
+  }
+  return true;
 }
 }  // namespace
 
@@ -387,71 +484,79 @@ bool ProgressManager::openBook(const char* cachePath, uint16_t& spineIndex, uint
   return size > 0;
 }
 
-bool ProgressManager::migrateLegacyEpubCache(const char* bookPath, const char* cacheDir, const char* newCachePath) {
-  if (diskMutex_ == nullptr || current_ == nullptr || bookPath == nullptr || cacheDir == nullptr ||
-      newCachePath == nullptr) {
-    return false;
-  }
-  const std::string newPath = newCachePath;
-  const std::string newRecord = newPath + "/progress.bin";
-  if (Storage.exists(newRecord.c_str())) return false;  // the new record IS the migration marker
+bool ProgressManager::willMigrateLegacyCache(const char* bookPath, const char* cacheDir,
+                                             const char* newCachePath) const {
+  if (diskMutex_ == nullptr || current_ == nullptr) return false;
+  return inspectLegacyMigration(bookPath, cacheDir, newCachePath, nullptr);
+}
 
-  const std::string legacyPath = makeLegacyEpubCachePath(bookPath, cacheDir);
-  if (legacyPath == newPath) return false;
-  const std::string legacyRecord = legacyPath + "/progress.bin";
-  HalFile f;
-  if (!Storage.openFileForRead(MUTEX_TAG, legacyRecord, f)) return false;
-  uint8_t bytes[progress_record::kSizeGeneration] = {};
-  const size_t size = static_cast<size_t>(f.fileSize64());
-  // decode() deliberately salvages any unknown length as a 6-byte base record;
-  // migration must not bless a truncated 10/16-byte record as the canonical
-  // marker. Only the three written layouts are eligible (D1 contract 2).
-  const bool canonicalSize = size == progress_record::kSizeBase || size == progress_record::kSizeOffset ||
-                             size == progress_record::kSizeGeneration;
-  if (!canonicalSize || f.read(bytes, size) != static_cast<int>(size)) {
-    LOG_ERR(MUTEX_TAG, "Unreadable legacy progress record: %s", legacyRecord.c_str());
-    return false;
-  }
-  f.close();
-  // decode() keys on length: a 10-byte offset record and a 16-byte generation
-  // record must never be conflated.
-  ProgressRecord decoded;
-  if (progress_record::decode(bytes, size, decoded) != size) {
-    LOG_ERR(MUTEX_TAG, "Ignoring malformed legacy progress record: %s", legacyRecord.c_str());
-    return false;
-  }
+bool ProgressManager::migrateLegacyEpubCache(const char* bookPath, const char* cacheDir, const char* newCachePath,
+                                             const MigrationProgressFn progressFn, void* progressCtx) {
+  if (!willMigrateLegacyCache(bookPath, cacheDir, newCachePath)) return false;
+  LegacyMigrationPlan plan;
+  if (!inspectLegacyMigration(bookPath, cacheDir, newCachePath, &plan)) return false;
 
   // Keep the decoded position even if publishing fails: the open below is
   // still required to restore it (D1 §3, position restore over cache copies).
   xSemaphoreTake(diskMutex_, portMAX_DELAY);
-  legacyFallback_ = fallbackRecordFor(decoded);
-  legacyFallbackHasGeneration_ = decoded.hasGeneration;
+  legacyFallback_ = fallbackRecordFor(plan.decoded);
+  legacyFallbackHasGeneration_ = plan.decoded.hasGeneration;
   legacyFallbackAvailable_ = true;
   xSemaphoreGive(diskMutex_);
 
-  // Caches first, record last. A failure here keeps both trees and still lets
-  // the position restore proceed; the legacy dir is never a victim.
-  if (!ensureDirectoryExists(newPath) || !copyCacheTree(legacyPath, newPath)) {
-    LOG_ERR(MUTEX_TAG, "Legacy cache copy incomplete; restoring position only");
+  // Rename-first: when the destination is absent, a same-filesystem directory
+  // rename makes the legacy dir BE the new dir (atomic, instant; no data
+  // movement). A failed rename or an existing destination takes the copy-merge
+  // fallback below, which keeps the legacy dir intact.
+  bool renamed = false;
+  if (!Storage.exists(plan.newPath.c_str())) {
+    if (Storage.rename(plan.legacyPath.c_str(), plan.newPath.c_str())) {
+      renamed = true;
+      LOG_INF(MUTEX_TAG, "Migrated legacy cache by rename: %s -> %s", plan.legacyPath.c_str(), plan.newPath.c_str());
+    } else {
+      LOG_ERR(MUTEX_TAG, "Legacy cache rename failed; falling back to copy: %s -> %s", plan.legacyPath.c_str(),
+              plan.newPath.c_str());
+    }
+  }
+  if (!renamed) {
+    CopyProgress progress;
+    progress.fn = progressFn;
+    progress.ctx = progressCtx;
+    CopyProgress* progressPtr = nullptr;
+    if (progress.fn != nullptr) {
+      progressPtr = &progress;
+      measureCacheTree(plan.legacyPath, plan.newPath, progress.total);
+      progress.report();
+    }
+    // Caches first, record last. A failure here keeps both trees and still lets
+    // the position restore proceed; the legacy dir is never a victim.
+    if (!ensureDirectoryExists(plan.newPath) || !copyCacheTree(plan.legacyPath, plan.newPath, progressPtr)) {
+      LOG_ERR(MUTEX_TAG, "Legacy cache copy incomplete; restoring position only");
+    }
+    if (progressPtr != nullptr) progressPtr->report();  // final bytesDone == bytesTotal on success
   }
 
   xSemaphoreTake(diskMutex_, portMAX_DELAY);
-  bool published = ProgressFile::writeAtomic(newPath, bytes, size);
+  bool published = ProgressFile::writeAtomic(plan.newPath, plan.bytes, plan.size);
   if (published) {
     uint8_t verify[progress_record::kSizeGeneration] = {};
-    published = readExactBytes(MUTEX_TAG, newRecord, verify, size) && memcmp(verify, bytes, size) == 0;
+    published =
+        readExactBytes(MUTEX_TAG, plan.newRecord, verify, plan.size) && memcmp(verify, plan.bytes, plan.size) == 0;
     if (!published) {
-      LOG_ERR(MUTEX_TAG, "Migrated progress failed verification: %s", newRecord.c_str());
-      Storage.remove(newRecord.c_str());  // allow a clean retry on the next open
+      LOG_ERR(MUTEX_TAG, "Migrated progress failed verification: %s", plan.newRecord.c_str());
+      // Copy path: allow a clean retry on the next open. Rename path: the
+      // moved record IS the legacy dir's data, so keep it rather than leaving
+      // neither a record nor a legacy source.
+      if (!renamed) Storage.remove(plan.newRecord.c_str());
     }
   }
   xSemaphoreGive(diskMutex_);
   if (!published) {
-    LOG_ERR(MUTEX_TAG, "Could not publish legacy progress: %s", newRecord.c_str());
+    LOG_ERR(MUTEX_TAG, "Could not publish legacy progress: %s", plan.newRecord.c_str());
     return false;
   }
-  LOG_INF(MUTEX_TAG, "Migrated legacy progress: spine=%u page=%u/%u bytes=%u", decoded.spineIndex, decoded.pageNumber,
-          decoded.pageCount, static_cast<unsigned>(size));
+  LOG_INF(MUTEX_TAG, "Migrated legacy progress%s: spine=%u page=%u/%u bytes=%u", renamed ? " (renamed)" : "",
+          plan.decoded.spineIndex, plan.decoded.pageNumber, plan.decoded.pageCount, static_cast<unsigned>(plan.size));
   return true;
 }
 
