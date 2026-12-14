@@ -201,3 +201,75 @@ changes made in this round.
   (`src/main.cpp:1465-1483`) already avoid a full clear on the normal wake.
   Only a `needsWakeRefresh` wake (missing/corrupt frame) should take the clean
   path; do not optimize the clear path based on cold-boot logs.
+
+## Host synthetic benchmarks (2026-12-14 follow-up)
+
+`test/wake_resume_bench/WakeResumeBench` is an opt-in host executable
+(`-DCROSSPOINT_BUILD_BENCH=ON`, never a ctest case). It links the real
+FreeInkBook layout/page-cache/catalog sources and the FreeType backend, exactly
+as `test/fibp_bench/` does, and measures wall-clock `std::chrono` durations.
+
+Methodology: the committed `test/epubs/font-prewarm-benchmark.epub` fixture and
+its largest spine item (`OEBPS/mixed.xhtml`, spine 1, 25 pages at 480x800 with
+an 18 px base size) stand in for the resume chapter. The face-load stage loads
+Atkinson Hyperlegible Next (`test/fixtures/fonts/...`) and DejaVu Sans
+(`freeink-sdk/libs/font/FreeInkFont/test/fixtures/fonts/DejaVuSans.ttf`), the
+same fixture files used by `hint_mem_bench`. Cache files go to a per-run
+`ScopedTempDir` through a disk-backed `CacheStorage`, so catalog and `.fibp`
+opens read real files. Every reported stage performs one discarded warmup
+repetition, then N=5 timed repetitions; medians/min/max are microseconds.
+`catalog_build` is a one-time cold-path setup (reps=1). `fibp_build` runs a
+real `ChapterLayout` pass into `PageCacheWriter`; each timed repetition writes
+its own cache file, and `fibp_cache_open` times only `PageCacheReader::open()`
+on those finished warm files. `first_page_layout` reuses one warm FT face and
+FontChain, lays out the chapter, renders its first page into a 480x800 1-bit
+framebuffer from the `PageSink` callback, and stops after that page; display
+refresh, SD drivers, PSRAM and FreeRTOS scheduling are absent.
+
+Raw output (verbatim, `./build/wrb/wake_resume_bench/WakeResumeBench`):
+
+```text
+bench stage=catalog_build median_us=214 min_us=214 max_us=214 reps=1
+bench stage=catalog_open_zip median_us=3 min_us=3 max_us=6 reps=5
+bench stage=catalog_open_book median_us=36 min_us=35 max_us=70 reps=5
+bench stage=font_face_load median_us=14 min_us=10 max_us=15 reps=5
+bench stage=fibp_build median_us=21542 min_us=21397 max_us=22946 reps=5
+bench stage=fibp_cache_open median_us=27 min_us=21 max_us=40 reps=5
+bench stage=first_page_layout median_us=1780 min_us=1746 max_us=1869 reps=5
+fixture: epub=/home/balor/workspace/eink/crosspoint-x-reader/_worktrees/wake-resume-bench/test/../test/epubs/font-prewarm-benchmark.epub chapter=OEBPS/mixed.xhtml spine=1 pages=25 font=/home/balor/workspace/eink/crosspoint-x-reader/_worktrees/wake-resume-bench/test/../test/fixtures/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.otf ink_bits=54851
+```
+
+Interpretation is **ordering only**. These are x86/DDR and host-filesystem
+numbers; they are not device estimates and cannot be added to the device stage
+map. The host ordering is: full chapter `fibp_build` (cold path) far above
+first-page layout+paint, which is far above warm catalog/`.fibp` opens, which
+are above face-load and raw ZIP-directory open. `catalog_build` is measured for
+completeness but is not a wake stage when the catalog cache is warm. An earlier
+run of the same binary differed in catalog-open and build medians (145/16/145
+vs 214/36/214 us respectively) while preserving the same ordering; treat such
+host scatter as noise, not a regression.
+
+Device-soak cross-check candidates, in stage-map terms:
+
+- `ttf_open` catalog portion — compare host `catalog_open_book` against the
+  existing `TTFB Catalog open` line; SD read count and arena quality dominate
+  on device.
+- `chapter_cache` — compare host `fibp_cache_open` against
+  `TTFB openChapterCache ... ms=... readAt=...`; the host filesystem hides SD
+  seek/open cost.
+- `first_render` — the host `first_page_layout` bounds the layout+raster part,
+  not the retained-frame paint or `ttfCommitFrame()` refresh. Keep the device
+  `dur=` line authoritative.
+- `boot_display` — the host `font_face_load` is only FT face construction; it
+  does not cover four-face family loading, SD reads, PSRAM arenas or the hint
+  probe. A large device `boot_display dur` still needs the device evidence.
+- `fibp_build` / `catalog_build` are cold-path references: device wake should
+  hit warm caches, so a device soak showing cold builds would invalidate the
+  warm-prefetch assumption in §4 rather than validate these host numbers.
+
+Not benchmarkable on host: `wake_to_setup`, `wake_reason`, `boot_pre_display`,
+`reader_ctor`, `font_ensure`, `loadBook`, `ttf_open`'s SD source/arena work,
+`progress_load`, Quick Resume `sleep_frame.bin` restore, the first panel
+refresh/commit inside `first_render`, and prefetch-worker scheduling. They
+depend on reset/serial timing, firmware HAL/SD/PSRAM behavior, display refresh
+or FreeRTOS, none of which this host executable instantiates.
