@@ -184,7 +184,10 @@ TEST(LayoutGenerationHashTest, HashFollowsLayoutInputs) {
 // In-memory CacheStorage double for the writer/reader round-trips.
 class MemCacheStorage final : public book::CacheStorage {
  public:
-  bool exists(const char* name) override { return files_.count(name) != 0; }
+  bool exists(const char* name) override {
+    ++existsCalls;
+    return files_.count(name) != 0;
+  }
   bool remove(const char* name) override { return files_.erase(name) != 0; }
   int64_t fileSize(const char* name) override {
     const auto it = files_.find(name);
@@ -227,11 +230,23 @@ class MemCacheStorage final : public book::CacheStorage {
 
   std::map<std::string, std::vector<uint8_t>> files_;
   bool failNextWrite = false;
+  int existsCalls = 0;
 
  private:
   std::string writeName_;
   std::vector<uint8_t> writeBuf_;
 };
+
+TEST(PageCacheReaderEntryTest, MissingCacheIsNotFoundWithoutExistsProbe) {
+  // TtfBookRuntime drops its redundant exists() probe: the reader's own
+  // fileSize check must classify a cold chapter as NotFound on its own.
+  const auto arenaBuf = std::make_unique<uint8_t[]>(64 * 1024);
+  book::Arena arena(arenaBuf.get(), 64 * 1024);
+  MemCacheStorage storage;
+  book::PageCacheReader reader;
+  EXPECT_EQ(reader.open(storage, "s0001-deadbeef.fibp", 0x12345678u, arena), book::BookStatus::NotFound);
+  EXPECT_EQ(storage.existsCalls, 0);
+}
 
 TEST(PageCacheWriterFailureTest, FailedBeginCanBeDiscardedAndStorageReused) {
   const auto arenaBuf = std::make_unique<uint8_t[]>(64 * 1024);

@@ -172,9 +172,9 @@ BookStatus TtfBookRuntime::openChapterCacheInner(const uint16_t spineIndex, cons
     LOG_ERR("TTFB", "pageCacheName overflow");
     return BookStatus::NotFound;
   }
-  if (!cacheStorage_.exists(cacheName_)) {
-    return BookStatus::NotFound;  // cold chapter
-  }
+  // No separate exists() probe: PageCacheReader::open() checks fileSize and
+  // returns NotFound for a missing/short file while validating the header,
+  // generation and footer. One less SD operation on every wake chapter entry.
   cacheArena_ = Arena(cacheArenaBytes_.get(), kCacheArenaBytes);
   const BookStatus st = cacheReader_.open(cacheStorage_, cacheName_, generation, cacheArena_);
   if (st == BookStatus::Ok) {
