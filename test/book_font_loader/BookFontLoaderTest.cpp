@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "BookFontLoader.h"
+#include "HintVerdictStore.h"
 #include "TestHeapHooks.h"
 #include "adapters/TtfUiFont.h"
 #include "render/TtfFont.h"
@@ -1611,6 +1612,48 @@ TEST(BookFontLoaderHinting, VerdictReusesOnUnchangedReloadAndMissesOnChangedByte
   EXPECT_EQ(loader.fontFingerprint(), fpRequested);
   // Restore after the test (the override is file-scope static state).
   BookFontLoader::setHintProbeSizeForTest(16);
+}
+
+TEST(HintVerdictStoreTest, RecordRoundTripRejectsCorruptionAndZeroKey) {
+  hint_verdict::Record record;
+  record.key = 0x11223344u;
+  record.policyTag = 0xDEADBEEFu;
+  record.sizePt = 18;
+  record.mask = 0x09;
+  uint8_t bytes[hint_verdict::kRecordBytes] = {};
+  ASSERT_TRUE(hint_verdict::encode(record, bytes));
+  EXPECT_EQ(bytes[19], 0);  // reserved byte must stay zero
+
+  hint_verdict::Record decoded;
+  ASSERT_TRUE(hint_verdict::decode(bytes, decoded));
+  EXPECT_EQ(decoded.key, record.key);
+  EXPECT_EQ(decoded.policyTag, record.policyTag);
+  EXPECT_EQ(decoded.sizePt, record.sizePt);
+  EXPECT_EQ(decoded.mask, record.mask);
+
+  uint8_t corrupt[hint_verdict::kRecordBytes] = {};
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[0] ^= 1;  // magic
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[4] = 2;  // version
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[19] = 1;  // reserved
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  hint_verdict::putU32(corrupt + 8, 0);  // zero key is the no-verdict sentinel
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+}
+
+TEST(HintVerdictStoreTest, PolicyTagTracksMeasurementRules) {
+  const uint32_t base = hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x46545531u);
+  EXPECT_NE(base, hint_verdict::policyTag(49153, 40960, 57344, 2, 40, 0x46545531u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40961, 57344, 2, 40, 0x46545531u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57345, 2, 40, 0x46545531u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 4, 40, 0x46545531u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 35, 0x46545531u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x53544231u));
 }
 
 // Retry backstop for an unmeasurable probe (2026-10-22): the device's probe

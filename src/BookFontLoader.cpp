@@ -33,6 +33,8 @@
 
 #include "BookFontLoader.h"
 
+#include "HintVerdictStore.h"
+
 #if defined(ARDUINO)
 #include <CrossPointSettings.h>  // probe: configured body size (SETTINGS)
 #endif
@@ -293,6 +295,49 @@ constexpr BaseType_t kHintProbeTaskCore = 0;
 // Bounded settle: a probe that takes longer than this is treated as failed.
 constexpr TickType_t kHintProbeSettleTimeoutTicks = pdMS_TO_TICKS(5000);
 
+// Durable verdicts are keyed by the same face fingerprint and body size as
+// the in-memory reuse cache. The policy tag additionally pins the measurement
+// rules: a firmware change to any of these constants must re-probe rather
+// than inherit a verdict measured under different rules.
+constexpr uint32_t kHintBackendTag = 0x46545531u;  // FTU1, as in computeFingerprint
+
+uint32_t hintPolicyTag() {
+  return hint_verdict::policyTag(kHintConsumerStackBytes, kHintProbeStackBudgetBytes,
+                                 static_cast<uint32_t>(kHintProbeTaskStackBytes),
+                                 static_cast<uint32_t>(BookFontLoader::kRenderOptions.hinting),
+                                 BookFontLoader::kRenderOptions.interpreterVersion, kHintBackendTag);
+}
+
+bool loadHintVerdictRecord(hint_verdict::Record& out) {
+  HalFile file;
+  if (!Storage.openFileForRead("BFNT", hint_verdict::kFilePath, file)) return false;
+  uint8_t bytes[hint_verdict::kRecordBytes] = {};
+  const bool complete = file.fileSize64() == hint_verdict::kRecordBytes &&
+                        file.read(bytes, sizeof(bytes)) == static_cast<int>(sizeof(bytes));
+  file.close();
+  hint_verdict::Record record;
+  if (!complete || !hint_verdict::decode(bytes, record) || record.policyTag != hintPolicyTag()) return false;
+  out = record;
+  return true;
+}
+
+void storeHintVerdictRecord(const hint_verdict::Record& record) {
+  uint8_t bytes[hint_verdict::kRecordBytes] = {};
+  if (!hint_verdict::encode(record, bytes)) return;
+  if (!Storage.ensureDirectoryExists("/.crosspoint")) return;
+  HalFile file;
+  if (!Storage.openFileForWrite("BFNT", hint_verdict::kTempFilePath, file)) return;
+  const bool written = file.write(bytes, sizeof(bytes)) == sizeof(bytes) && file.sync();
+  file.close();
+  if (!written) {
+    Storage.remove(hint_verdict::kTempFilePath);
+    return;
+  }
+  if (!Storage.replaceFile(hint_verdict::kTempFilePath, hint_verdict::kFilePath)) {
+    Storage.remove(hint_verdict::kTempFilePath);
+  }
+}
+
 // Task body for ONE face: rasterize the stress set and record the depth the
 // render reached (fresh task: the high-water starts at the stack size, so
 // consumed = the drop from the entry reading is the face's own peak — no
@@ -434,6 +479,19 @@ void BookFontLoader::recordHintVerdict(uint32_t loadKey, const uint8_t degradedM
   // follow the verdict: a fingerprint derived before the degrade would
   // describe a hinted face that now renders unhinted.
   if (degradedMask != 0 && loaded_) fingerprint_ = computeFingerprintCached();
+#if defined(ARDUINO) && defined(CROSSPOINT_FONT_BACKEND_FT) && CROSSPOINT_FONT_BACKEND_FT
+  // Only a measured verdict is durable. The unmeasurable path in
+  // ensureHintProbeSettled() clears these fields instead of calling here, so
+  // a failed shallow window is never frozen as a font property across resets.
+  if (hintVerdictKey_ != 0) {
+    hint_verdict::Record record;
+    record.key = hintVerdictKey_;
+    record.policyTag = hintPolicyTag();
+    record.sizePt = hintVerdictSizePt_;
+    record.mask = hintVerdictMask_;
+    storeHintVerdictRecord(record);
+  }
+#endif
 }
 
 bool BookFontLoader::reuseHintVerdicts(const uint32_t loadKey) {
@@ -799,6 +857,20 @@ void BookFontLoader::begin() {
 #endif
   remainingBudget_ = 0;
   initBudget();
+#if defined(ARDUINO) && defined(CROSSPOINT_FONT_BACKEND_FT) && CROSSPOINT_FONT_BACKEND_FT
+  // A chip reset loses the in-memory verdict. Restore a measured one for the
+  // exact face set before the boot ensureLoaded(); a miss keeps the old path
+  // (probe at the load tail, one retry at first render). No probe is moved
+  // into the fragmented post-open heap.
+  hint_verdict::Record restored;
+  if (loadHintVerdictRecord(restored)) {
+    hintVerdictKey_ = restored.key;
+    hintVerdictMask_ = restored.mask;
+    hintVerdictSizePt_ = restored.sizePt;
+    LOG_DBG("BFNT", "Restored hint verdict key=%08x mask=%02x", static_cast<unsigned>(restored.key),
+            static_cast<unsigned>(restored.mask));
+  }
+#endif
 }
 
 void BookFontLoader::ensureLoaded() {
