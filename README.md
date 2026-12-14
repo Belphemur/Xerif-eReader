@@ -264,6 +264,7 @@ releases. All fonts carry the SIL Open Font License (OFL).
 - **Localization**: 34 UI languages and counting, including CJK font fallback and
   RTL support.
 - **Screenshots** and **tilt page turn** (X3 and Sticky).
+- **Display calibration (EEGO A4)**. Open Settings → Display → Calibrate Display. Keep the reader on while it takes three readings. The screen can fade for about 35 seconds. If calibration fails, the reader keeps the previous setting.
 - **USB Drive mode (X4 Pro)**: access the SD card as USB mass storage.
 
 ### 💾 Gentle on your SD card

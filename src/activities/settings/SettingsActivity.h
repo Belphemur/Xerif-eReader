@@ -42,6 +42,9 @@ enum class SettingAction {
   ControlsSide,
   ControlsTouch,
   About,
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
@@ -204,9 +207,9 @@ class SettingsActivity final : public UiListActivity {
   bool quickResumeTimeoutAutoEnabled = false;
 
   OptionPopup<> optionPopup;  // Fork: OptionPopup is a fixed-size template here (no ownedStrings heap).
-  // One-shot repaint flag: the UI-font error message popup needs a cleared
-  // background because the list underneath was already painted (upstream #4563).
-  bool redrawFontPopupBackground = false;
+  // One-shot repaint flag: a popup opened over an already-painted list needs a
+  // cleared background (UI-font error #4563, EEGO A4 calibration prompt).
+  bool redrawPopupBackground = false;
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every

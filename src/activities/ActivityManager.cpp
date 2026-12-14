@@ -192,6 +192,9 @@ void ActivityManager::loop() {
                 currentActivity->name.c_str());
       }
 
+      // A missing book can pop the reader before it paints over the A4 splash.
+      const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
+
       // Destroy the current activity
       exitActivity(lock);
       pendingAction = PendingAction::None;
@@ -199,7 +202,7 @@ void ActivityManager::loop() {
       if (stackActivities.empty()) {
         LOG_DBG("ACT", "No more activities on stack, going home");
         lock.unlock();  // goHome may acquire its own lock
-        goHome();
+        goHome(HomeMenuItem::NONE, cleanHome);
         continue;  // Will launch goHome immediately
 
       } else {
