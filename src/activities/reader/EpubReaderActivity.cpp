@@ -989,7 +989,7 @@ bool EpubReaderActivity::loadBook() {
   });
 #endif
 
-  epub->setupCacheDir();
+  // load() already ensures the cache dir on warm, EPUB-build and TXT-build paths.
 
 #ifdef BOARD_HAS_PSRAM
   // Home only shows the old thumb; schedule ONE deferred decode for the
