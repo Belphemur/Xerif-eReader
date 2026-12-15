@@ -77,10 +77,12 @@ book-move path treats a failed rename as non-fatal). The migration becomes:
 
 - **"Legacy dir kept for retries" is replaced by "legacy dir is the new
   dir" on the rename path.** The retry contract existed because the copy
-  could half-fail. A directory rename is atomic: it either fully happened
-  (the new dir IS the old data, byte-identical) or it did not (the legacy
-  dir is untouched and the next open retries). There is no half-state to
-  preserve a legacy dir against. The probe + record-salvage paths that
+  could half-fail. A directory rename is one metadata operation: it either
+  fully happened (the new dir IS the old data, byte-identical) or it did not
+  (the legacy dir is untouched and the next open retries). SdFat's
+  create-then-remove sequence is not power-loss atomic; the interrupted
+  two-name alias is an accepted, documented residual (see §9). There is no
+  half-copied state to preserve a legacy dir against. The probe + record-salvage paths that
   pointed at the legacy dir (`Epub::findCachePath` fallback,
   `EpubReaderActivity.cpp:44`) remain correct for the COPY path and for
   books that never migrated.
