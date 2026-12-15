@@ -114,6 +114,7 @@ bool ImagePredecodeWorker::begin(Epub* epub, freeink::book::BookSource* source, 
   generation_.store(generation, std::memory_order_release);
   cancel_.store(false, std::memory_order_release);
 
+  exitJoined_ = false;
   exitedSem_ = xSemaphoreCreateBinary();
   queueMux_ = xSemaphoreCreateMutex();
   queueSem_ = xSemaphoreCreateCounting(kQueueCapacity, 0);
@@ -450,11 +451,15 @@ bool ImagePredecodeWorker::cancel() {
   sessionValid_.store(false, std::memory_order_release);
   ImageDecodeGate::abortAllWorkerClaims();
   if (queueSem_ != nullptr) xSemaphoreGive(queueSem_);
-  if (exitedSem_ != nullptr) {
+  // Join at most once per task: a retried cancel() (the reader's deferred
+  // auto-sleep gate retries after a join or reap timeout) must not dead-wait
+  // on the exit token the first attempt already consumed.
+  if (exitedSem_ != nullptr && !exitJoined_) {
     if (xSemaphoreTake(exitedSem_, pdMS_TO_TICKS(kJoinTimeoutMs)) != pdTRUE) {
       LOG_ERR("IPR", "Join timeout — worker state intentionally leaked");
       return false;
     }
+    exitJoined_ = true;
   }
   if (taskCreated_ && exitedSem_ != nullptr && taskStack_ != nullptr && !reapSettled(kReapWaitMaxMs)) {
     LOG_ERR("IPR", "Worker task not reaped at cancel — leaking worker + stack");
@@ -498,6 +503,7 @@ bool ImagePredecodeWorker::cancel() {
     heap_caps_free(queueStorage_);
     queueStorage_ = nullptr;
   }
+  exitJoined_ = false;
   epub_ = nullptr;
   source_ = nullptr;
   zip_ = nullptr;

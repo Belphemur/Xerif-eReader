@@ -3164,6 +3164,35 @@ bool EpubReaderActivity::preventAutoSleep() {
   return section != nullptr && section->isBuilding();
 }
 
+// Timeout sleep action gate (docs/design/2026-12-14-auto-sleep-timeout-latch.md
+// §4.A): the reader's preventAutoSleep() is a CPU-governor hint only, so a
+// background build never blocks the auto-sleep timeout — but the sleep
+// teardown unmounts the SD card (SDCardManager::shutdown() contract: call
+// only after all file users have stopped) while the prefetch worker or the
+// image-predecode worker may still be inside a synchronous read/decode on the
+// card. Cancel and join them here; a join timeout DEFERS the sleep action
+// (the deadline stays expired so the loop retries) and keeps ownership of
+// the worker for the next attempt. onExit() then finds the workers stopped.
+bool EpubReaderActivity::autoSleepAllowed() {
+#if defined(CROSSPOINT_TTF_READER)
+  if (fibpWorker_ != nullptr) {
+    if (!fibpWorker_->cancel()) {
+      LOG_INF("ERS", "Auto-sleep deferred: prefetch worker still joining");
+      return false;
+    }
+    stopFibpWorker();  // cancel() is idempotent; resets handles + bookkeeping
+  }
+  if (imagePredecode_ != nullptr) {
+    if (!imagePredecode_->cancel()) {
+      LOG_INF("ERS", "Auto-sleep deferred: image predecode worker still joining");
+      return false;
+    }
+    stopImagePredecode();
+  }
+#endif
+  return true;
+}
+
 // A started build runs to the end of the chapter, one bounded step per idle loop frame, so the
 // parser and its page LUT are freed soon (and a radio stopped for the build comes back with no
 // parser alive). Not while the radio holds the heap, and not in a spine whose background build

@@ -250,6 +250,10 @@ class FibpPrefetchWorker {
   // other task and could time out and leak this object's 32 KB stack for
   // nothing (CodeRabbit).
   bool taskCreated_ = false;
+  // True once cancel() consumed the exitedSem_ exit token: a retried cancel()
+  // (deferred auto-sleep retry after a join or reap timeout) skips the take
+  // and re-checks only the reap, so it can never dead-wait on a consumed token.
+  bool exitJoined_ = false;
 
   char epubPath_[BeginContext::kEpubPathCap] = {};
   char cacheDir_[BeginContext::kCacheDirCap] = {};

@@ -33,3 +33,40 @@ TEST(InactivityClockTest, DebugWebServerResets) {
 }
 
 TEST(InactivityClockTest, NothingDoesNotReset) { EXPECT_FALSE(inactivity::shouldResetInactivity(false, false, false)); }
+
+// ── Auto-sleep ACTION gate (§4.A) ──────────────────────────────────────────
+// The inactivity clock is decoupled from preventAutoSleep(), but the sleep
+// ACTION still yields to an activity's foreground-session guard (remote
+// session, storage write in flight, SD-reading worker join). The deferral
+// must NOT reset the clock: the deadline stays expired, so the sleep fires on
+// the first tick the guard clears.
+TEST(AutoSleepTriggerTest, ExpiredWithoutGuardTriggers) {
+  EXPECT_TRUE(
+      inactivity::shouldTriggerAutoSleep(/*elapsedMs=*/600000, /*timeoutMs=*/600000, /*autoSleepAllowed=*/true));
+  EXPECT_TRUE(inactivity::shouldTriggerAutoSleep(601000, 600000, true));
+}
+
+TEST(AutoSleepTriggerTest, NotElapsedDoesNotTrigger) {
+  EXPECT_FALSE(inactivity::shouldTriggerAutoSleep(599999, 600000, true));
+  EXPECT_FALSE(inactivity::shouldTriggerAutoSleep(0, 600000, true));
+}
+
+// A foreground remote session (web server / Calibre / sync / download) holds
+// the action guard: the expired timeout is DEFERRED, not lost. Once the guard
+// clears the still-expired clock triggers the sleep right away.
+TEST(AutoSleepTriggerTest, ExpiredGuardDefersWithoutResettingClock) {
+  EXPECT_FALSE(inactivity::shouldTriggerAutoSleep(600000, 600000, /*autoSleepAllowed=*/false));
+  EXPECT_FALSE(inactivity::shouldTriggerAutoSleep(900000, 600000, false));
+  EXPECT_TRUE(inactivity::shouldTriggerAutoSleep(900000, 600000, /*autoSleepAllowed=*/true));
+}
+
+// A parked reader build is NOT a session guard: the reader allows the action,
+// so the timeout fires mid-build (the owner bug's acceptance).
+TEST(AutoSleepTriggerTest, ParkedReaderBuildTriggers) {
+  EXPECT_TRUE(inactivity::shouldTriggerAutoSleep(600000, 600000, /*autoSleepAllowed=*/true));
+}
+
+TEST(AutoSleepTriggerTest, TimeoutZeroNeverTriggers) {
+  // SETTINGS "Never" (31) maps to 0; CROSSPOINT_NO_AUTO_SLEEP forces 0 too.
+  EXPECT_FALSE(inactivity::shouldTriggerAutoSleep(1000000, 0, true));
+}

@@ -150,6 +150,7 @@ class ActivityManager {
   void popActivity();
 
   bool preventAutoSleep() const;
+  bool autoSleepAllowed();
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
   bool isCurrentActivityReader() const;

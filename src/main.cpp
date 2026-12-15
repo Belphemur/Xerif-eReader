@@ -2180,11 +2180,20 @@ void loop() {
 #else
   const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
 #endif
-  if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
-    LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
-    enterDeepSleep(true);
-    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
-    return;
+  const unsigned long idleMs = millis() - lastActivityTime;
+  if (sleepTimeoutMs > 0 && idleMs >= sleepTimeoutMs) {
+    // The clock measures user inactivity; the sleep ACTION also yields to the
+    // current activity's guard (live remote session, storage write in flight,
+    // SD-reading worker join). A blocked action DEFERS the sleep without
+    // resetting the deadline (docs/design/2026-12-14-auto-sleep-timeout-latch.md
+    // §4.A).
+    const bool autoSleepAllowed = activityManager.autoSleepAllowed();
+    if (inactivity::shouldTriggerAutoSleep(idleMs, sleepTimeoutMs, autoSleepAllowed)) {
+      LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
+      enterDeepSleep(true);
+      // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
+      return;
+    }
   }
 
   // With a double-click action and SLEEP, a press still within the click window is a

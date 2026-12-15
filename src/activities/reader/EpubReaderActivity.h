@@ -769,10 +769,18 @@ class EpubReaderActivity final : public ReaderActivity {
   // True while a background build is live (FIBP worker indexing, TTF session,
   // or a section build): keeps the CPU out of low-power — the input-idle
   // governor would otherwise drop to LOW_POWER_FREQ mid-index (measured:
-  // 2.6 s/page spine builds and a task-WDT IDLE0 starvation reboot) — and
-  // holds the auto-sleep timer until the work drains. The worker self-exits
-  // once every spine has been attempted, so this is bounded.
+  // 2.6 s/page spine builds and a task-WDT IDLE0 starvation reboot). A
+  // CPU-governor hint only: it does NOT reset the inactivity clock and does
+  // NOT block the auto-sleep action (docs/design/
+  // 2026-12-14-auto-sleep-timeout-latch.md §4.A). The worker self-exits once
+  // every spine has been attempted, so this is bounded.
   bool preventAutoSleep() override;
+  // Timeout sleep action gate: the reader's background indexing is not a
+  // session that must survive the timeout (ADR decision log: auto-sleep
+  // during an in-progress build is allowed). It only cancels and joins the
+  // SD-reading workers first (SDCard::shutdown contract) and defers the
+  // sleep when a join times out.
+  bool autoSleepAllowed() override;
 
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;

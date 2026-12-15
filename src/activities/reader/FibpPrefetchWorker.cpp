@@ -495,8 +495,11 @@ void FibpPrefetchWorker::notifyGeneration(const uint32_t generation, const Layou
 bool FibpPrefetchWorker::cancel() {
   cancel_.store(true, std::memory_order_release);
   // Join whenever a task could exist (semaphore alive), regardless of the
-  // running_ snapshot — the exiting task gives as its final act.
-  if (exitedSem_ != nullptr) {
+  // running_ snapshot — the exiting task gives as its final act. The join
+  // runs at most once per task: a retried cancel() (the reader's deferred
+  // auto-sleep gate retries after a bounded join or reap timeout) must not
+  // dead-wait on the exit token the first attempt already consumed.
+  if (exitedSem_ != nullptr && !exitJoined_) {
     if (xSemaphoreTake(exitedSem_, pdMS_TO_TICKS(kJoinTimeoutMs)) != pdTRUE) {
       // Pathological: the worker is wedged inside a step. Report failure so
       // the caller RELEASES ownership without destroying: freeing state the
@@ -505,6 +508,7 @@ bool FibpPrefetchWorker::cancel() {
       LOG_ERR("PREF", "Join timeout — worker state intentionally leaked");
       return false;
     }
+    exitJoined_ = true;
   }
   // The join token lands BEFORE vTaskDelete(nullptr): the terminating task
   // still runs its final instructions on its stack, and a self-deleted
@@ -547,6 +551,7 @@ bool FibpPrefetchWorker::cancel() {
   // able to reserve again: the session boundary resets the attempted flag.
   stackReserveAttempted_ = false;
   taskCreated_ = false;
+  exitJoined_ = false;
   if (runtime_ != nullptr) runtime_->close();
   runtime_.reset();
   decryptor_.reset();
