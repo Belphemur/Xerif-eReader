@@ -40,7 +40,7 @@ module.exports = async ({github, context, core}) => {
   const builds = [
     { env: 'default', name: 'firmware.bin', device: 'X3 / X4' },
     { env: 'sticky', name: 'firmware-sticky.bin', device: 'Sticky' },
-    { env: 'x4pro', name: 'firmware-x4pro.bin', device: 'X4 Pro' },
+    { env: 'x4pro_profile', name: 'firmware-x4pro.bin', device: 'X4 Pro' },
     { env: 'x4c', name: 'firmware-x4c.bin', device: 'X4 Classic' },
     { env: 'papermono', name: 'firmware-papermono.bin', device: 'Paper Mono' },
     { env: 'metalio_eink4', name: 'firmware-metalio_eink4.bin', device: 'MetalIO EInk4' },

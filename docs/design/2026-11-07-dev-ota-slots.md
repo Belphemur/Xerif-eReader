@@ -56,7 +56,10 @@ byte-identical (§7 gating).
   dispatch. The publish job is gated to `develop` (a dispatch on another ref
   never publishes), and the workflow concurrency group does **not** cancel
   in-progress runs — a newer push can never kill a run that is publishing.
-- Builds **x4pro only**, publishes the pio build output as-is (identical to
+- Builds **x4pro only** (the profiled `x4pro_profile` env since 2026-12-14:
+  same X4 Pro image plus `BOOK_PROFILE` telemetry gates, uploaded under the
+  stable `firmware-x4pro.bin` artifact name), publishes the pio build
+  output as-is (identical to
   the release flow's asset staging; the design originally named a
   `patch_firmware_image.py` step that this repository does not ship), and
   stamps the version with the short SHA.

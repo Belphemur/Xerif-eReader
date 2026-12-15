@@ -208,7 +208,13 @@ jobs:
             asset: firmware.bin
           - env: sticky
             asset: firmware-sticky.bin
-          - env: x4pro
+          # The X4 Pro dev-channel/PR asset is the PROFILED build (x4pro_profile
+          # extends env:x4pro and adds BOOK_PROFILE + its PROF/BOOK telemetry
+          # gates), published under the stable `firmware-x4pro.bin` artifact
+          # name — dev-build.yml and pr-firmware-links.yml consume that name
+          # unchanged, so the device's dev picker serves profiled builds. The
+          # release flow still uses its own x4pro-gh_release env.
+          - env: x4pro_profile
             asset: firmware-x4pro.bin
           - env: x4c
             asset: firmware-x4c.bin
