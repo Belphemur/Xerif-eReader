@@ -1017,6 +1017,7 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
   }
 
   ImageFormat format = ImageFormat::Unknown;
+  bool headerReadFailed = false;
   {
     HalFile file;
     if (Storage.openFileForRead("OPDS", tmp, file)) {
@@ -1024,17 +1025,26 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
       size_t got = 0;
       while (got < sizeof(header)) {
         const int n = file.read(header + got, sizeof(header) - got);
-        if (n <= 0) break;
+        if (n < 0) {
+          headerReadFailed = true;
+          break;
+        }
+        if (n == 0) break;
         got += static_cast<size_t>(n);
       }
       file.close();
-      format = sniffImageFormat(header, got);
+      if (!headerReadFailed) format = sniffImageFormat(header, got);
     }
+  }
+  if (headerReadFailed) {
+    LOG_ERR("OPDS", "Failed to read cover header");
+    if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());
+    return;
   }
 
   const char* extension = imageFormatExtension(format);
   if (!imageFormatIsDecodable(format) || extension[0] == '\0') {
-    LOG_INF("OPDS", "Cover is %s (unsupported) — skipping: %s", imageFormatName(format), url.c_str());
+    LOG_INF("OPDS", "Cover is %s (unsupported) — skipping", imageFormatName(format));
     if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());
     return;
   }

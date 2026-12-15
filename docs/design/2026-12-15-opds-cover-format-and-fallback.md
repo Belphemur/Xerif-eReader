@@ -70,9 +70,11 @@ URL and the advertised Content-Type never select the decoder.
 
 JPEG, PNG and GIF are decodable and published under `.jpg`, `.png` and `.gif`.
 WebP is detected but has no in-tree framebuffer decoder, so it is discarded
-with one log line naming the format (`Cover is WebP (unsupported) — skipping:
-<url>`); unknown payloads likewise log and discard. `detailCoverPath` stays
-empty, so the details page receives no cover path and shows its placeholder.
+with one log line naming the format (`Cover is WebP (unsupported) — skipping`);
+unknown payloads likewise log and discard. The URL is not logged because a
+server-provided cover link may carry credentials or signed query parameters.
+`detailCoverPath` stays empty, so the details page receives no cover path and
+shows its placeholder.
 
 ## Decision B — a failed decode falls back to the text-only layout
 
@@ -97,7 +99,7 @@ and KISS; the losing option and its cost are recorded.
 | 1 | One pure 12-byte magic detector shared by the OPDS publish path and tests, instead of URL-extension guesses or per-caller checks. | **DRY** | Keeping a URL heuristic in the activity and magic checks elsewhere repeats the "what format is this?" decision; the URL guess is exactly what misnamed WebP as JPEG in F2, and two copies would drift again. |
 | 2 | Sniff a fixed 12-byte prefix (magic only); do not parse EXIF, JPEG/PNG headers, or trust Content-Type. | **KISS** | Full header/Content-Type parsing costs more code and a streaming state machine for no decoder benefit; Content-Type is demonstrably wrong from CWA and EXIF cannot change which decoder is needed. |
 | 3 | Keep `ImageDecoderFactory::getDecoder` extension-based; feed it the extension derived from the sniffer. | **KISS** / scope discipline | Teaching the factory to read bytes would duplicate the sniff in the decode path, add an SD open per `getDecoder()` call, and break existing synthetic callers such as `getDecoder(".gif")` in `TtfImageEngine`. The cost is two small mappings (magic→format and extension→decoder), each pinned by tests. |
-| 4 | Use `Storage.replaceFile(tmp, target)` for publication instead of manual remove + `rename`. | **KISS** | Hand-rolling remove-then-rename repeats the HAL's atomic-publish contract and can lose the target on a failed rename; the shared primitive already documents that FAT rename does not overwrite. |
+| 4 | Use `Storage.replaceFile(tmp, target)` for publication instead of manual remove + `rename`. | **KISS** | Hand-rolling remove-then-rename repeats the HAL's FAT replacement handling and would duplicate the staged-source existence check. The shared primitive is not rollback-safe: it checks that the staged source exists before touching the destination, then removes the destination and renames, so a failed rename can still leave the destination absent. That is acceptable for this disposable cover file. |
 | 5 | Extract the cover-slot choice into a pure `detailsCoverMode()` helper, latched by one `coverDecodeFailed` bool in the activity. | **SOLID** (single decision seam) | Inlining the condition in `buildScreen` and `render` is smaller, but the activity needs the full UI/renderer stack on host, so the fallback contract could only be verified on device; the helper pins it in host tests. |
 | 6 | Latch only failure, leaving the successful-cover path decoding per render as before. | **KISS** / minimal behavior change | Caching "cover drawn" for all renders would also skip redrawing after a later repaint unless the framebuffer retained it; it changes working behavior for no defect fix. |
 | 7 | Leave the empty-cover placeholder branch unchanged (only a configured path that fails decode becomes text-only). | **KISS** / scope discipline | Treating an empty path as text-only would be more uniform, but changes the existing placeholder UI for every coverless details page, outside the reported defect. |
