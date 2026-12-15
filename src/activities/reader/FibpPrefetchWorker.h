@@ -171,12 +171,19 @@ class FibpPrefetchWorker {
   // Runs one spine's build session to completion (or the next cancel /
   // generation change). Returns the run outcome.
   ChapterRun buildSpine(uint16_t spine, uint32_t generation);
-  // Blocks until paramGen_ (read under paramsMux_) reaches `gen` — notifyGeneration
-  // stores gen_ before the params swap, so a build without this wait snapshots
-  // stale scalars and buildSpine's last-line guard rejects them as Cancelled.
-  // Returns false when the session is over (cancel or generation bump): the
-  // caller must not build and should release its claim/claim-adjacent state.
-  bool waitForParamsPublished(uint32_t gen);
+  // Outcome of the params-publish wait (docs/design/2026-12-14-auto-sleep-timeout-latch.md
+  // §4.B): Published — paramGen_ reached the generation, the caller may build;
+  // Abandoned — cancel or a generation bump ended the pass (the run loop's
+  // existing continue/claim-release rule applies); TimedOut — the publish
+  // never landed within kParamsPublishMaxWaitMs (mutex take included in the
+  // budget), so the pass is abandoned without retrying and the worker exits
+  // until a later notifyGeneration publishes successfully and re-arms it.
+  enum class ParamsWait : uint8_t { Published, Abandoned, TimedOut };
+  // Waits until paramGen_ (read under paramsMux_) reaches `gen` —
+  // notifyGeneration stores gen_ before the params swap, so a build without
+  // this wait snapshots stale scalars and buildSpine's last-line guard rejects
+  // them as Cancelled. Bounded by kParamsPublishMaxWaitMs.
+  ParamsWait waitForParamsPublished(uint32_t gen);
   // Replans the queue from the current notified spine (capped window) and
   // returns the spine snapshot the plan was built from — callers must use it
   // for their notified-spine change detection so plan and comparison share
@@ -219,6 +226,12 @@ class FibpPrefetchWorker {
   // floor clears (no task churn while memory stays low). Cleared on spawn and
   // in cancel()/begin().
   std::atomic<bool> heapParked_{false};
+  // Set when a params publish timed out (notifyGeneration could not take
+  // paramsMux_, or the worker's wait expired): ensureTask() refuses respawns
+  // until a successful publish clears it — a worker under a stale paramGen_
+  // can only time out again. Cleared by a successful notifyGeneration publish,
+  // begin() and cancel().
+  std::atomic<bool> publishStale_{false};
   std::atomic<uint16_t> resumeSpine_{fibp::kNoChapter};  // reader-requested partial resume claim
   SemaphoreHandle_t exitedSem_ = nullptr;                // worker gives before self-delete
   SemaphoreHandle_t paramsMux_ = nullptr;                // guards params_ scalar swaps
