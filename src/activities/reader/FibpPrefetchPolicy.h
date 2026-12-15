@@ -48,7 +48,7 @@ constexpr uint8_t kPrefetchRemainingPercent = 15;
 // are settled caches, so their page counts are final by construction.
 constexpr uint16_t kShortChapterChainMaxSpines = 3;  // owner-vetoable
 
-inline bool shouldChainPrefetch(const uint16_t builtPages, const uint16_t chainDepth) {
+inline bool shouldChainPrefetch(const uint32_t builtPages, const uint16_t chainDepth) {
   return builtPages > 0 && builtPages < kShortChapterImmediatePrefetchPages && chainDepth < kShortChapterChainMaxSpines;
 }
 // page == the 0-based current page inside the chapter; pageCount == 0 (unknown)

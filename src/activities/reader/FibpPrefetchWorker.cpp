@@ -796,7 +796,7 @@ ChapterRun FibpPrefetchWorker::buildSpine(const uint16_t spine, const uint32_t g
     uint32_t pages = 0;
     if (runtime_->openChapterCache(spine, generation) == BookStatus::Ok) {
       pages = runtime_->availablePageCount(spine);
-      lastPages_ = static_cast<uint16_t>(pages);
+      lastPages_ = pages;
     }
     runtime_->closeChapterCache();
     char href[64] = {};
