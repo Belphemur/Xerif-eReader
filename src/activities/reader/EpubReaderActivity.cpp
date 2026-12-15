@@ -128,11 +128,43 @@ constexpr unsigned long fibpDeferPollMs = 250;
 // Indexing popup for the rest of the spine (a 93-page spine measured 243 s
 // at low power, tens of seconds even at full speed).
 constexpr unsigned long fibpDeferTakeoverMs = 1500;
+// Chunk-level copy-fallback progress is throttled to one bar update per 500 ms
+// (the popup bar already refreshes its dirty rect via fillPopupProgress).
+constexpr uint32_t kMigrationProgressRefreshMs = 500;
 // How long the reader waits for the worker to pick up a resume claim
 // before the margin fallback owns the extension (soak addendum).
 constexpr unsigned long kFibpResumeClaimGraceMs = 2000;
 constexpr float bookmarkProgressEpsilon = 0.0001f;
 constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
+
+struct MigrationPopupProgress {
+  GfxRenderer* renderer = nullptr;
+  Rect popupRect{};
+  uint32_t lastRefreshMs = 0;
+  int lastPercent = 0;
+  bool boundedRefresh = false;
+};
+
+void onMigrationCopyProgress(void* ctx, const size_t bytesDone, const size_t bytesTotal) {
+  auto* ui = static_cast<MigrationPopupProgress*>(ctx);
+  // The callback reports intermediate chunks only. The terminal 100% belongs
+  // to migrateLegacyEpubCache() returning true after the record is committed
+  // and verified, so a staged-but-unpublished last chunk can never look done.
+  if (bytesTotal == 0 || bytesDone >= bytesTotal) return;
+  // Whole-panel drivers repaint the panel for every bar update. There, skip
+  // the intermediate chunks entirely: the initial 0% frame and the verified
+  // completion frame already tell the honest story.
+  if (!ui->boundedRefresh) return;
+  const int percent = static_cast<int>((static_cast<uint64_t>(bytesDone) * 100ULL) / bytesTotal);
+  if (percent <= ui->lastPercent) return;  // dedupe equal percentages
+  const uint32_t now = static_cast<uint32_t>(millis());
+  // Bounded-window drivers refresh only the bar's dirty rect; still throttle
+  // the chunk callbacks to one visible update per interval.
+  if (now - ui->lastRefreshMs < kMigrationProgressRefreshMs) return;
+  ui->lastRefreshMs = now;
+  ui->lastPercent = percent;
+  GUI.fillPopupProgress(*ui->renderer, ui->popupRect, percent);
+}
 
 // Word i's font: headings and CSS font-size runs can differ from the section font.
 int clippingWordFont(const GfxRenderer& renderer, const int fontId, const TextBlock& block, const uint16_t i) {
@@ -937,10 +969,43 @@ bool EpubReaderActivity::loadBook() {
   }
 
   // Upstream #4766 keyed the EPUB cache by size+mtime, orphaning progress.bin
-  // in the pre-change directory. Repair before load(): the copied sections and
-  // cover caches then satisfy the open's cache probes, and the record is
-  // published last so a crash never makes the legacy dir the victim.
-  progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", loadedEpub->getCachePath().c_str());
+  // in the pre-change directory. Repair before load(): rename-first moves the
+  // legacy tree into the new key (copy-merge only on conflict/rename failure),
+  // and the popup is gated on the side-effect-free probe so a normal open
+  // paints nothing.
+  const std::string& newCachePath = loadedEpub->getCachePath();
+  const bool migratingCache =
+      progressManager.willMigrateLegacyCache(bookPath.c_str(), "/.crosspoint", newCachePath.c_str());
+  MigrationPopupProgress migrationUi;
+  if (migratingCache) {
+    disableFastInitialRefresh();
+    migrationUi.renderer = &renderer;
+    migrationUi.popupRect = GUI.drawPopup(renderer, tr(STR_MIGRATING_POSITION));
+    migrationUi.lastRefreshMs = static_cast<uint32_t>(millis());
+    migrationUi.boundedRefresh = display.displayWindowLimitsScan();
+    // One migration phase: the key/probe are already done (<100 ms), so this
+    // 0% frame belongs to the rename/copy work below, not a hash indicator.
+    GUI.fillPopupProgress(renderer, migrationUi.popupRect, 0);
+  }
+  // Rename path: bar at 0% before the single rename call, 100% after it. The
+  // copy fallback drives real per-chunk bytes through the callback. The probe
+  // above is the one pre-check; ineligible opens skip migration entirely.
+  bool migrated = false;
+  if (migratingCache) {
+    migrated = progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", newCachePath.c_str(),
+                                                      onMigrationCopyProgress, &migrationUi);
+  }
+  if (migratingCache) {
+    // Only a verified migration may show completion: the callback stops short
+    // of 100%, so a failed or staged-but-unpublished record leaves the bar
+    // where the last real chunk reached.
+    if (migrated) {
+      GUI.fillPopupProgress(renderer, migrationUi.popupRect, 100);
+    }
+    // Popup closes before load(): clear the area and issue ONE full refresh.
+    renderer.clearScreen();
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  }
 
   const bool uncached = !Storage.exists((loadedEpub->getCachePath() + "/book.bin").c_str());
   if (uncached) {

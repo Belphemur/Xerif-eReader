@@ -36,6 +36,7 @@ class HalStorage {
   }
   bool openFileForWrite(const char* moduleName, const char* path, HalFile& file) {
     (void)moduleName;
+    ++openWriteCalls;
     // Test control: transient write failure (final file stays untouched).
     if (failWriteCount > 0) {
       --failWriteCount;
@@ -80,6 +81,11 @@ class HalStorage {
   bool remove(const char* path) { return path != nullptr && files.erase(path) != 0; }
   bool rename(const char* from, const char* to) {
     if (from == nullptr || to == nullptr) return false;
+    // Test control: injected directory-rename failure (fails once).
+    if (failRenameCount > 0) {
+      --failRenameCount;
+      return false;
+    }
     // Test control: injected publish failure (rename fails once).
     if (failReplaceCount > 0) {
       --failReplaceCount;
@@ -89,6 +95,26 @@ class HalStorage {
     if (it == files.end()) return false;
     // SdFat refuses an existing destination (O_EXCL): callers must remove first.
     if (files.count(to) != 0) return false;
+    // Directory rename moves the subtree too (real FAT semantics).
+    if (it->second == kStubDirectoryMarker) {
+      const std::string fromPrefix = std::string(from) + "/";
+      const std::string toPrefix = std::string(to) + "/";
+      std::vector<std::pair<std::string, std::string>> moves;
+      for (const auto& [path, bytes] : files) {
+        (void)bytes;
+        if (path.compare(0, fromPrefix.size(), fromPrefix) != 0) continue;
+        const std::string target = toPrefix + path.substr(fromPrefix.size());
+        if (files.count(target) != 0) return false;
+        moves.emplace_back(path, target);
+      }
+      for (const auto& [oldPath, newPath] : moves) {
+        files[newPath] = std::move(files[oldPath]);
+      }
+      for (const auto& [oldPath, newPath] : moves) {
+        (void)newPath;
+        files.erase(oldPath);
+      }
+    }
     files[to] = std::move(it->second);
     files.erase(from);
     return true;
@@ -97,7 +123,9 @@ class HalStorage {
   // the destination must not exist). Refuses when the temp is missing — the
   // destination must never be touched without a replacement.
   bool replaceFile(const char* tmpPath, const char* path) {
+    ++replaceFileCalls;
     if (tmpPath == nullptr || path == nullptr) return false;
+    if (failReplacePath == path) return false;
     if (!exists(tmpPath)) return false;
     if (!exists(path) || remove(path)) return rename(tmpPath, path);
     return false;
@@ -107,7 +135,21 @@ class HalStorage {
     return true;
   }
   bool rmdir(const char* path) { return remove(path); }
-  bool removeDir(const char* path) { return remove(path); }
+  bool removeDir(const char* path) {
+    if (path == nullptr) return false;
+    const auto it = files.find(path);
+    if (it == files.end() || it->second != kStubDirectoryMarker) return false;
+    // Real removeDir recurses: erase every descendant before the marker.
+    const std::string prefix = std::string(path) + "/";
+    for (auto child = files.begin(); child != files.end();) {
+      if (child->first.compare(0, prefix.size(), prefix) == 0) {
+        child = files.erase(child);
+      } else {
+        ++child;
+      }
+    }
+    return files.erase(path) != 0;
+  }
   bool saveToPath(const std::string& path, const std::string& bytes) {
     files[path] = bytes;
     return true;
@@ -120,6 +162,13 @@ class HalStorage {
   // Publish (replaceFile) failure counter: makes the final rename fail once
   // per counter tick, after the destination was already removed.
   int failReplaceCount = 0;
+  // Directory-rename failure counter (rename-first migration fallback tests).
+  int failRenameCount = 0;
+  // Replace failure for one destination path (publication-after-last-chunk).
+  std::string failReplacePath;
+  // Operation counters for migration write-avoidance assertions.
+  int openWriteCalls = 0;
+  int replaceFileCalls = 0;
 
  private:
   HalStorage() = default;

@@ -76,12 +76,25 @@ class ProgressManager {
   // implied by the record size); false = fresh book (outs are 0).
   bool openBook(const char* cachePath, uint16_t& spineIndex, uint16_t& pageNumber, uint16_t& pageCount,
                 uint32_t& visibleTextOffset);
+  // Optional chunk-level progress for the copy-fallback migration path:
+  // called with (bytes copied so far, total bytes to copy). Never invoked on
+  // the rename path, which completes in one metadata operation.
+  using MigrationProgressFn = void (*)(void* ctx, size_t bytesDone, size_t bytesTotal);
+  // Side-effect-free probe sharing migrateLegacyEpubCache()'s eligibility
+  // checks: true when a legacy progress record is readable/canonical and the
+  // new progress record is absent. Non-migrating opens pay no pixels.
+  bool willMigrateLegacyCache(const char* bookPath, const char* cacheDir, const char* newCachePath) const;
   // One-time repair for the upstream cache-key change: when `newCachePath` has
-  // no progress.bin but the pre-#4766 directory does, copy its cache tree and
+  // no progress.bin but the pre-#4766 directory does, RENAME the legacy cache
+  // directory into the new key when the destination is absent (same-filesystem
+  // metadata op, atomic and instant; the legacy directory becomes the new
+  // directory). If the destination already exists or the rename fails, fall
+  // back to the copy-merge path: copy the cache tree into the new key and
   // publish the original record bytes LAST so the normal open restores the
-  // exact shape. The legacy directory is never modified. Returns true only
-  // when the new progress record was published and verified.
-  bool migrateLegacyEpubCache(const char* bookPath, const char* cacheDir, const char* newCachePath);
+  // exact shape, leaving the legacy directory intact. Returns true only when
+  // the new progress record was published and verified.
+  bool migrateLegacyEpubCache(const char* bookPath, const char* cacheDir, const char* newCachePath,
+                              MigrationProgressFn progressFn = nullptr, void* progressCtx = nullptr);
 #if defined(CROSSPOINT_TTF_READER)
   // TTF-reader book open: same base restore, plus the generation-tagged
   // record fields when the 16-byte layout is on disk. Legacy (6/10-byte)
