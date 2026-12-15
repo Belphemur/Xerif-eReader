@@ -87,6 +87,7 @@
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
+#include "util/InactivityClock.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
@@ -2026,9 +2027,14 @@ void loop() {
                          mappedInputManager.hasRemoteClick();
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
-  if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
-      (debugWebServer && debugWebServer->isRunning())) {
-    lastActivityTime = millis();         // Reset inactivity timer
+  const bool debugWebServerRunning = debugWebServer && debugWebServer->isRunning();
+  // Inactivity clock = user input only. preventAutoSleep() is a CPU-governor
+  // liveness hint, NOT activity — a latched worker/session must never pin the
+  // auto-sleep timeout at "now" (the 2026-12-14 x4pro auto-sleep latch).
+  if (inactivity::shouldResetInactivity(userInput, debugWifiConnecting, debugWebServerRunning)) {
+    lastActivityTime = millis();  // Reset inactivity timer
+  }
+  if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting || debugWebServerRunning) {
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
     // GT911 idle sleep (design 2026-09-24-gt911-idle-sleep.md §3 Tier B): the
     // controller is parked after GT911_IDLE_SLEEP_MS of silence; any activity
@@ -2174,11 +2180,20 @@ void loop() {
 #else
   const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
 #endif
-  if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
-    LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
-    enterDeepSleep(true);
-    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
-    return;
+  const unsigned long idleMs = millis() - lastActivityTime;
+  if (sleepTimeoutMs > 0 && idleMs >= sleepTimeoutMs) {
+    // The clock measures user inactivity; the sleep ACTION also yields to the
+    // current activity's guard (live remote session, storage write in flight,
+    // SD-reading worker join). A blocked action DEFERS the sleep without
+    // resetting the deadline (docs/design/2026-12-14-auto-sleep-timeout-latch.md
+    // §4.A).
+    const bool autoSleepAllowed = activityManager.autoSleepAllowed();
+    if (inactivity::shouldTriggerAutoSleep(idleMs, sleepTimeoutMs, autoSleepAllowed)) {
+      LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
+      enterDeepSleep(true);
+      // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
+      return;
+    }
   }
 
   // With a double-click action and SLEEP, a press still within the click window is a
@@ -2364,14 +2379,25 @@ void loop() {
       // latched awake until the next activity edge.
       static unsigned long lastParkAttempt = 0;
       const bool gesturePark = SETTINGS.touchIdleSleepGesture != 0;
-      if ((SETTINGS.touchIdleSleep || gesturePark) && hasTouchIndependentWakeSource() && !gpio.isTouchAsleep() &&
-          millis() - lastActivityTime >= HalPowerManager::GT911_IDLE_SLEEP_MS && usbGate &&
-          // Never park under a live contact: the held-contact wake above does
-          // not reset the inactivity timer, so a parked controller would be
-          // woken again on the next iteration and park/wake-thrash forever.
-          // Mirrors the SDK's own refusal to park with a live contact
-          // (InputManager::enterGt911Sleep, touchPressed/touchHomeKeyDown).
-          !gpio.anyPhysicalButtonHeld() && millis() - lastParkAttempt >= HalPowerManager::GT911_PARK_RETRY_MS) {
+      // Park and wake must agree on a hint-only keep-awake state: while an
+      // activity holds preventAutoSleep() the wake branch at the top of the
+      // loop wakes a parked controller on that same hint without user input,
+      // so parking it would park/wake-thrash every retry interval. Never park
+      // under a live contact either: the held-contact wake above does not
+      // reset the inactivity timer. Mirrors the SDK's own refusal to park with
+      // a live contact (InputManager::enterGt911Sleep,
+      // touchPressed/touchHomeKeyDown).
+      const inactivity::TouchParkConditions parkConditions{
+          .parkingEnabled = SETTINGS.touchIdleSleep || gesturePark,
+          .wakeSourcePresent = hasTouchIndependentWakeSource(),
+          .alreadyAsleep = gpio.isTouchAsleep(),
+          .usbGate = usbGate,
+          .buttonHeld = gpio.anyPhysicalButtonHeld(),
+          .keepAwakeHint = activityManager.preventAutoSleep(),
+          .idleThresholdMet = millis() - lastActivityTime >= HalPowerManager::GT911_IDLE_SLEEP_MS,
+          .retryWindowOpen = millis() - lastParkAttempt >= HalPowerManager::GT911_PARK_RETRY_MS,
+      };
+      if (inactivity::shouldParkTouch(parkConditions)) {
         lastParkAttempt = millis();
         if (gesturePark) {
           gpio.setTouchSleepGesture();

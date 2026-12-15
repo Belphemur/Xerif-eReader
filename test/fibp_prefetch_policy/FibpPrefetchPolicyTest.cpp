@@ -240,3 +240,78 @@ TEST(ReaderYieldsExtensionTest, TakesOverWhenOutOfBuiltPages) {
   // Empty prefix: nothing to show, the reader owns the build.
   EXPECT_FALSE(fibp::readerYieldsExtension(true, 0, 0));
 }
+
+// ── Bounded worker non-progress waits (2026-12-14 auto-sleep latch §4.B/§4.D) ─
+
+TEST(BoundedWaitTest, BelowMaxKeepsWaiting) {
+  // Heap-floor budget (kHeapFloorMaxWaitMs = 5000) and params-publish budget
+  // (kParamsPublishMaxWaitMs = 500): under the budget the worker keeps waiting.
+  EXPECT_FALSE(fibp::shouldParkWorkerAfterWait(0, 5000));
+  EXPECT_FALSE(fibp::shouldParkWorkerAfterWait(4999, 5000));
+  EXPECT_FALSE(fibp::shouldParkWorkerAfterWait(0, 500));
+  EXPECT_FALSE(fibp::shouldParkWorkerAfterWait(499, 500));
+}
+
+TEST(BoundedWaitTest, AtMaxParks) {
+  // Equal to the budget is already expiry (boundary inclusive).
+  EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(5000, 5000));
+  EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(500, 500));
+}
+
+TEST(BoundedWaitTest, OverMaxParks) {
+  EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(5001, 5000));
+  EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(501, 500));
+}
+
+// ── Heap-floor gate + post-park respawn policy (2026-12-14 latch §4.B) ─────
+
+TEST(HeapFloorTest, ClearOnlyWhenBothFloorsMet) {
+  // kMinFreeHeap = 32 KB, kMinMaxAllocHeap = 16 KB: both must be met.
+  EXPECT_TRUE(fibp::heapFloorClear(32768, 16384, 32768, 16384));
+  EXPECT_TRUE(fibp::heapFloorClear(40000, 20000, 32768, 16384));
+  EXPECT_FALSE(fibp::heapFloorClear(32767, 16384, 32768, 16384));
+  EXPECT_FALSE(fibp::heapFloorClear(32768, 16383, 32768, 16384));
+  EXPECT_FALSE(fibp::heapFloorClear(0, 0, 32768, 16384));
+}
+
+TEST(HeapParkedRespawnTest, NonHeapParkedRespawnsAsBefore) {
+  // A normal self-exit ("fully indexed") never consults the heap gate.
+  EXPECT_TRUE(fibp::heapParkedRespawnReady(/*heapParked=*/false, /*taskRunning=*/false, /*floorClear=*/false));
+  EXPECT_TRUE(fibp::heapParkedRespawnReady(false, true, false));
+}
+
+TEST(HeapParkedRespawnTest, WaitsForFloorRecoveryAndTaskExit) {
+  // Trigger accepted while the heap stays low: no respawn churn.
+  EXPECT_FALSE(fibp::heapParkedRespawnReady(/*heapParked=*/true, /*taskRunning=*/false, /*floorClear=*/false));
+  // Parked task still exiting: defer, even if the floor looks clear already.
+  EXPECT_FALSE(fibp::heapParkedRespawnReady(true, /*taskRunning=*/true, /*floorClear=*/true));
+  EXPECT_FALSE(fibp::heapParkedRespawnReady(true, true, false));
+  // Task gone and floor recovered: the pending trigger may respawn.
+  EXPECT_TRUE(fibp::heapParkedRespawnReady(true, false, true));
+}
+
+// ── Params-publish re-arm policy (2026-12-14 latch review r5) ──────────────
+
+TEST(ShouldRearmAfterPublishTest, LiveWorkerReplansItself) {
+  // A running worker that is not exiting on a timeout replans under the new
+  // generation; clearing the dedup would spawn a redundant second task.
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(/*published=*/true, /*fired=*/true, /*taskRunning=*/true,
+                                             /*timeoutExit=*/false));
+}
+
+TEST(ShouldRearmAfterPublishTest, ExitedWorkerRearms) {
+  EXPECT_TRUE(fibp::shouldRearmAfterPublish(true, true, /*taskRunning=*/false, /*timeoutExit=*/false));
+}
+
+TEST(ShouldRearmAfterPublishTest, TimeoutExitRearmsWhileRunning) {
+  // A timed-out worker exits instead of replanning: a successful publish that
+  // lands while it is still running_=true must still clear the dedup.
+  EXPECT_TRUE(fibp::shouldRearmAfterPublish(true, true, /*taskRunning=*/true, /*timeoutExit=*/true));
+}
+
+TEST(ShouldRearmAfterPublishTest, RequiresPublishedAndFired) {
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(/*published=*/false, true, false, false));
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(false, true, true, true));
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(true, /*fired=*/false, false, false));
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(true, false, true, true));
+}

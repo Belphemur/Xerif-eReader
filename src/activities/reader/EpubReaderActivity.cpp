@@ -2273,7 +2273,11 @@ void EpubReaderActivity::loop() {
   const auto turn = ReaderUtils::detectPageTurnSteps(mappedInput, touch);
   const bool turnRequested = turn.prev || turn.next || touch.prev || touch.next;
   if (!turnRequested) {
-    // Nothing to act on in this frame: build more of the chapter or prewarm ahead.
+    // Nothing to act on in this frame: finish a deferred auto-sleep worker
+    // stop/rearm once, then build more of the chapter or prewarm ahead.
+#if defined(CROSSPOINT_TTF_READER)
+    recoverSleepCancelledWorkers();
+#endif
     if (!backgroundBuildTick()) {
       idlePrewarmTick();
     }
@@ -3155,7 +3159,7 @@ bool EpubReaderActivity::preventAutoSleep() {
   // builds, and a task-WDT IDLE0 starvation reboot when one computation
   // stretch at low frequency exceeded the watchdog window). The worker
   // self-exits once every spine has been attempted, so this is bounded.
-  if (fibpWorker_ != nullptr && fibpBegun_ && fibpWorker_->active()) return true;
+  if (fibpWorker_ != nullptr && fibpBegun_ && fibpWorker_->progressing()) return true;
   // A heap-paused session is stalled, not working: no pump runs below the
   // free-heap floors, so it must not hold low-power/auto-sleep hostage
   // (mirrors skipLoopDelay()).
@@ -3163,6 +3167,82 @@ bool EpubReaderActivity::preventAutoSleep() {
 #endif
   return section != nullptr && section->isBuilding();
 }
+
+// Timeout sleep action gate (docs/design/2026-12-14-auto-sleep-timeout-latch.md
+// §4.A): the reader's preventAutoSleep() is a CPU-governor hint only, so a
+// background build never blocks the auto-sleep timeout — but the sleep
+// teardown unmounts the SD card (SDCardManager::shutdown() contract: call
+// only after all file users have stopped) while the prefetch worker or the
+// image-predecode worker may still be inside a synchronous read/decode on the
+// card. Cancel and join them here; a join timeout DEFERS the sleep action
+// (the deadline stays expired so the loop retries) and keeps ownership of
+// the worker for the next attempt. onExit() then finds the workers stopped.
+bool EpubReaderActivity::autoSleepAllowed() {
+#if defined(CROSSPOINT_TTF_READER)
+  if (fibpWorker_ != nullptr) {
+    if (!fibpWorker_->cancel()) {
+      sleepFibpCancelPending_ = true;
+      LOG_INF("ERS", "Auto-sleep deferred: prefetch worker still joining");
+      return false;
+    }
+    stopFibpWorker();  // cancel() is idempotent; resets handles + bookkeeping
+  }
+  if (imagePredecode_ != nullptr) {
+    if (!imagePredecode_->cancel()) {
+      sleepImageCancelPending_ = true;
+      LOG_INF("ERS", "Auto-sleep deferred: image predecode worker still joining");
+      return false;
+    }
+    stopImagePredecode();
+  }
+#endif
+  return true;
+}
+
+#if defined(CROSSPOINT_TTF_READER)
+// Completes a deferred auto-sleep worker cancellation once the old task has
+// actually stopped, then re-arms the worker so reading continues normally
+// (CodeRabbit: a join timeout that the user outlived left cancellation state
+// set and both workers permanently disabled). Runs from the idle loop only and
+// is a cheap flag check unless a cancellation is pending.
+void EpubReaderActivity::recoverSleepCancelledWorkers() {
+  if (!sleepFibpCancelPending_ && !sleepImageCancelPending_) return;
+  if (epub == nullptr || ttf_ == nullptr) return;
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return;
+
+  if (sleepFibpCancelPending_ && fibpWorker_ != nullptr) {
+    // Do not clear cancellation while the old task can still run: retry only
+    // once active() dropped; cancel() then consumes the join token and
+    // verifies the reap before freeing or re-arming.
+    if (!fibpWorker_->active() && fibpWorker_->cancel()) {
+      stopFibpWorker();  // fully stopped: reset object + bookkeeping
+      sleepFibpCancelPending_ = false;
+      // Re-begin through the normal updateFibpWorker() path (same as render).
+      if (ttfGenerationValid) {
+        freeink::book::LayoutParams params;
+        ttf_->makeLayoutParams(renderer, params, automaticPageTurnActive);
+        if (params.font != nullptr) updateFibpWorker(ttfGeneration, params);
+      }
+    }
+  }
+  if (sleepImageCancelPending_ && imagePredecode_ != nullptr) {
+    if (!imagePredecode_->active() && imagePredecode_->cancel()) {
+      stopImagePredecode();  // also resets the sighting bookkeeping
+      sleepImageCancelPending_ = false;
+      if (!imagePredecodeLeaked_) {
+        // Same reserve + begin path loadBook() uses.
+        imagePredecode_.reset(makeImagePredecodeWorkerInternal());
+        if (imagePredecode_ != nullptr && imagePredecode_->reserve()) {
+          const std::string ttfCacheDir = epub->getCachePath() + "/ficache";
+          imagePredecodeBegun_ = imagePredecode_->begin(epub.get(), &ttf_->source(), &ttf_->catalog().zip(),
+                                                        ttfCacheDir.c_str(), ttfGeneration);
+        }
+      }
+    }
+  }
+}
+#endif
 
 // A started build runs to the end of the chapter, one bounded step per idle loop frame, so the
 // parser and its page LUT are freed soon (and a radio stopped for the build comes back with no
@@ -5394,6 +5474,7 @@ void EpubReaderActivity::stopImagePredecode() {
     imagePredecodeLeaked_ = true;
   }
   imagePredecodeBegun_ = false;
+  sleepImageCancelPending_ = false;
   ttfImagesSightedSpine_ = 0xFFFF;
   ttfImagesSightedGen_ = 0;
   ttfSightedPageCount_ = 0;
@@ -5902,6 +5983,7 @@ void EpubReaderActivity::stopFibpWorker() {
     (void)fibpWorker_.release();
   }
   fibpBegun_ = false;
+  sleepFibpCancelPending_ = false;
   fibpFamily_[0] = '\0';
   fibpDeferred_ = false;
   fibpDeferParkLatched_ = false;

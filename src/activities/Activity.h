@@ -45,6 +45,17 @@ class Activity {
 
   virtual bool skipLoopDelay() { return false; }
   virtual bool preventAutoSleep() { return false; }
+  // Inactivity-triggered deep sleep ACTION gate (docs/design/
+  // 2026-12-14-auto-sleep-timeout-latch.md §4.A): called once the configured
+  // timeout has expired, before deep sleep commits. Returning false DEFERS
+  // the sleep action to a later loop tick WITHOUT resetting the inactivity
+  // clock. Defaults to the activity's preventAutoSleep() hint so a foreground
+  // session that asked the device to stay awake (web server, sync, download,
+  // firmware flash, keyboard) keeps that protection for the sleep action —
+  // the hint is still never an inactivity-clock reset. An activity may also
+  // use this call to cancel and join its own SD/worker work; the reader does
+  // (its background indexing hint is not a sleep blocker).
+  virtual bool autoSleepAllowed() { return !preventAutoSleep(); }
   // Exclusive storage activities suspend global controls and normal activity
   // transitions so no filesystem code races a raw SD-card owner.
   virtual bool requiresExclusiveStorageLoop() const { return false; }

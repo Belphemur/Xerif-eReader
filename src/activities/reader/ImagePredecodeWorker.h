@@ -153,6 +153,10 @@ class ImagePredecodeWorker {
   uint8_t* taskStack_ = nullptr;
   StaticTask_t taskTcb_ = {};
   bool taskCreated_ = false;
+  // True once cancel() consumed the exitedSem_ exit token: a retried cancel()
+  // (deferred auto-sleep retry after a join or reap timeout) skips the take
+  // and re-checks only the reap, so it can never dead-wait on a consumed token.
+  bool exitJoined_ = false;
 };
 
 // The task TCB must never land in PSRAM (invalid for a task control block);

@@ -309,6 +309,12 @@ class EpubReaderActivity final : public ReaderActivity {
   // stopFibpWorker). Inert on non-PSRAM builds (stub).
   ImagePredecodeWorkerPtr imagePredecode_;
   bool imagePredecodeBegun_ = false;
+  // Set when the auto-sleep action cancelled a worker but its bounded join
+  // timed out. The idle loop completes the retry once the old task has
+  // actually stopped and re-arms the worker if reading continues; cancellation
+  // is never cleared while the old task can still run.
+  bool sleepFibpCancelPending_ = false;
+  bool sleepImageCancelPending_ = false;
   // Sighting bookkeeping: one pass per (spine, generation); the worker's
   // enqueue dedupe makes re-sight cheap. The cursor spreads the full-spine
   // walk over paints (kSightPagesPerPaint page records per pass) so the
@@ -456,6 +462,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void stopFibpWorker();
   // Image-predecode wiring (lifetime mirrors stopFibpWorker's sites).
   void stopImagePredecode();
+  // Complete a deferred auto-sleep worker cancellation + re-arm from the idle
+  // loop once the old task has stopped (no-op unless a pending flag is set).
+  void recoverSleepCancelledWorkers();
   // Sight image records from a spine's .fibp page cache into the worker
   // (§5.2): pages [firstPage, endPageExclusive) in reading order.
   // Returns the pages actually sighted (reads that completed); a caller
@@ -769,10 +778,18 @@ class EpubReaderActivity final : public ReaderActivity {
   // True while a background build is live (FIBP worker indexing, TTF session,
   // or a section build): keeps the CPU out of low-power — the input-idle
   // governor would otherwise drop to LOW_POWER_FREQ mid-index (measured:
-  // 2.6 s/page spine builds and a task-WDT IDLE0 starvation reboot) — and
-  // holds the auto-sleep timer until the work drains. The worker self-exits
-  // once every spine has been attempted, so this is bounded.
+  // 2.6 s/page spine builds and a task-WDT IDLE0 starvation reboot). A
+  // CPU-governor hint only: it does NOT reset the inactivity clock and does
+  // NOT block the auto-sleep action (docs/design/
+  // 2026-12-14-auto-sleep-timeout-latch.md §4.A). The worker self-exits once
+  // every spine has been attempted, so this is bounded.
   bool preventAutoSleep() override;
+  // Timeout sleep action gate: the reader's background indexing is not a
+  // session that must survive the timeout (ADR decision log: auto-sleep
+  // during an in-progress build is allowed). It only cancels and joins the
+  // SD-reading workers first (SDCard::shutdown contract) and defers the
+  // sleep when a join times out.
+  bool autoSleepAllowed() override;
 
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;

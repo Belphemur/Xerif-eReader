@@ -128,6 +128,14 @@ class FibpPrefetchWorker {
   bool cancel();
   // True while the worker task is alive (spawning → joined).
   bool active() const { return running_.load(std::memory_order_acquire); }
+  // True while the worker is actually laying out a spine (not alive-but-idle):
+  // false while parked in a bounded wait (heap floor / params publish). The
+  // reader's preventAutoSleep() uses this instead of active() so a parked
+  // worker never latches the CPU-governor signal.
+  bool progressing() const {
+    return running_.load(std::memory_order_acquire) && building_.load(std::memory_order_acquire) != fibp::kNoChapter &&
+           !parked_.load(std::memory_order_acquire);
+  }
   // Spine the task is currently laying out (fibp::kNoChapter when idle) —
   // the reader defers its own build of that chapter to the worker.
   uint16_t buildingSpine() const { return building_.load(std::memory_order_acquire); }
@@ -144,6 +152,15 @@ class FibpPrefetchWorker {
   // budget): the worker waits instead of indexing below these.
   static constexpr size_t kMinFreeHeap = 32 * 1024;
   static constexpr size_t kMinMaxAllocHeap = 16 * 1024;
+  // Bounded non-progress waits (docs/design/2026-12-14-auto-sleep-timeout-latch.md §5):
+  // a worker parked on the heap floor self-exits after 5 s so a later trigger
+  // can respawn it; a missed params publish is abandoned after 500 ms.
+  static constexpr uint32_t kHeapFloorMaxWaitMs = 5000;
+  static constexpr uint32_t kParamsPublishMaxWaitMs = 500;
+  // Short bounded mutex take for the timeout-exit verification (the wait
+  // budget is already spent; this only closes the race with a publish landing
+  // between the last check and the timeout latch).
+  static constexpr uint32_t kParamsPublishVerifyMs = 20;
 
  private:
   static void taskTrampoline(void* arg);
@@ -158,12 +175,19 @@ class FibpPrefetchWorker {
   // Runs one spine's build session to completion (or the next cancel /
   // generation change). Returns the run outcome.
   ChapterRun buildSpine(uint16_t spine, uint32_t generation);
-  // Blocks until paramGen_ (read under paramsMux_) reaches `gen` — notifyGeneration
-  // stores gen_ before the params swap, so a build without this wait snapshots
-  // stale scalars and buildSpine's last-line guard rejects them as Cancelled.
-  // Returns false when the session is over (cancel or generation bump): the
-  // caller must not build and should release its claim/claim-adjacent state.
-  bool waitForParamsPublished(uint32_t gen);
+  // Outcome of the params-publish wait (docs/design/2026-12-14-auto-sleep-timeout-latch.md
+  // §4.B): Published — paramGen_ reached the generation, the caller may build;
+  // Abandoned — cancel or a generation bump ended the pass (the run loop's
+  // existing continue/claim-release rule applies); TimedOut — the publish
+  // never landed within kParamsPublishMaxWaitMs (mutex take included in the
+  // budget), so the pass is abandoned without retrying and the worker exits
+  // until a later notifyGeneration publishes successfully and re-arms it.
+  enum class ParamsWait : uint8_t { Published, Abandoned, TimedOut };
+  // Waits until paramGen_ (read under paramsMux_) reaches `gen` —
+  // notifyGeneration stores gen_ before the params swap, so a build without
+  // this wait snapshots stale scalars and buildSpine's last-line guard rejects
+  // them as Cancelled. Bounded by kParamsPublishMaxWaitMs.
+  ParamsWait waitForParamsPublished(uint32_t gen);
   // Replans the queue from the current notified spine (capped window) and
   // returns the spine snapshot the plan was built from — callers must use it
   // for their notified-spine change detection so plan and comparison share
@@ -200,9 +224,28 @@ class FibpPrefetchWorker {
   std::atomic<uint16_t> notifiedSpine_{fibp::kNoChapter};
   std::atomic<uint16_t> lastPrefetchFiredSpine_{fibp::kNoChapter};  // spawn dedup (notifyChapterProgress)
   std::atomic<uint16_t> building_{fibp::kNoChapter};                // spine the task is laying out
-  std::atomic<uint16_t> resumeSpine_{fibp::kNoChapter};             // reader-requested partial resume claim
-  SemaphoreHandle_t exitedSem_ = nullptr;                           // worker gives before self-delete
-  SemaphoreHandle_t paramsMux_ = nullptr;                           // guards params_ scalar swaps
+  std::atomic<bool> parked_{false};                                 // inside a bounded non-progress wait
+  // Set by run() when the 5 s heap-floor wait expired and the task is about
+  // to self-exit; ensureTask() defers respawns while it holds until the heap
+  // floor clears (no task churn while memory stays low). Cleared on spawn and
+  // in cancel()/begin().
+  std::atomic<bool> heapParked_{false};
+  // Set when a params publish timed out (notifyGeneration could not take
+  // paramsMux_, or the worker's wait expired): ensureTask() refuses respawns
+  // until a successful publish clears it — a worker under a stale paramGen_
+  // can only time out again. Cleared by a successful notifyGeneration publish,
+  // begin() and cancel().
+  std::atomic<bool> publishStale_{false};
+  // Set by the worker once waitForParamsPublished() decides TimedOut (before
+  // its final verification), cleared when that verification still sees the
+  // publish landed, on exit, begin() and cancel(). While it holds the task is
+  // committed to exit without replanning: notifyGeneration() treats a publish
+  // as re-arm-worthy even with running_=true, and ensureTask() refuses to
+  // report "running" (so a trigger is not deduped away for an exiting task).
+  std::atomic<bool> timeoutExit_{false};
+  std::atomic<uint16_t> resumeSpine_{fibp::kNoChapter};  // reader-requested partial resume claim
+  SemaphoreHandle_t exitedSem_ = nullptr;                // worker gives before self-delete
+  SemaphoreHandle_t paramsMux_ = nullptr;                // guards params_ scalar swaps
   TaskHandle_t task_ = nullptr;
 
   // Session-persistent static task storage (dram-x3 Finding 1): the worker
@@ -236,6 +279,10 @@ class FibpPrefetchWorker {
   // other task and could time out and leak this object's 32 KB stack for
   // nothing (CodeRabbit).
   bool taskCreated_ = false;
+  // True once cancel() consumed the exitedSem_ exit token: a retried cancel()
+  // (deferred auto-sleep retry after a join or reap timeout) skips the take
+  // and re-checks only the reap, so it can never dead-wait on a consumed token.
+  bool exitJoined_ = false;
 
   char epubPath_[BeginContext::kEpubPathCap] = {};
   char cacheDir_[BeginContext::kCacheDirCap] = {};
@@ -304,6 +351,7 @@ class FibpPrefetchWorker {
   void requestResumeClaim(uint16_t) {}
   bool cancel() { return true; }
   bool active() const { return false; }
+  bool progressing() const { return false; }
   uint16_t buildingSpine() const { return fibp::kNoChapter; }
   uint16_t buildingProgressPages() const { return 0; }
 #endif  // FIBP_WORKER_ENABLED
