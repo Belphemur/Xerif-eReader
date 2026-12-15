@@ -3,7 +3,6 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalMemory.h>
-#include <HalStorage.h>
 #include <ImageOpsConfig.h>
 #include <JPEGDEC.h>
 #include <Logging.h>
@@ -24,13 +23,13 @@
 #include "DitherUtils.h"
 #include "ImageBakeCache.h"
 #include "ImageBakeQuantizer.h"
-#include "ImageDecodeSource.h"
+#include "JpegFileSource.h"
 
 namespace {
 
 // Context struct passed through JPEGDEC callbacks to avoid global mutable state.
 // The draw callback receives this via pDraw->pUser (set by setUserPointer()).
-// The file I/O callbacks receive the HalFile* via pFile->fHandle (set by jpegOpen()).
+// The file I/O callbacks receive the JpegFileSource* handle via pFile->fHandle (see JpegFileSource.h).
 struct JpegContext {
   GfxRenderer* renderer{nullptr};
   const RenderConfig* config{nullptr};
@@ -67,19 +66,6 @@ struct JpegContext {
   portraitImage::LevelRows levelRows;
 #endif
 };
-
-// Decode source (design Amendment B.2): the file path wraps a HalFile in
-// the shared DataSource shape. The state is PER OPEN and owned by the
-// callback pair — a module-static source would let a concurrent dimension
-// probe overwrite the source a decode is reading (the dimension fallbacks
-// do not hold the decode bus, review 2026-11-21). The memory path keeps
-// JPEGDEC's native openRAM.
-namespace {
-struct JpegFileSource {
-  HalFile file;
-  imagebake::DataSource source;
-};
-}  // namespace
 
 #if CROSSPOINT_ACCELERATED_IMAGES
 bool canBatchPortrait(const JpegContext& ctx, const DirectPixelWriter& pixels) {
@@ -150,56 +136,6 @@ struct JpegPortraitBatch {
   }
 };
 #endif
-
-// File I/O callbacks use the per-open JpegFileSource handle owned by
-// jpegOpen()/jpegClose(); its source member wraps the caller-owned HalFile.
-void* jpegOpen(const char* filename, int32_t* size) {
-  auto* src = new (std::nothrow) JpegFileSource();
-  if (src == nullptr) {
-    LOG_ERR("JPG", "OOM: JPEG source handle");
-    return nullptr;
-  }
-  // JPEGDEC releases this handle through jpegClose().
-  if (!Storage.openFileForRead("JPG", std::string(filename), src->file)) {
-    delete src;
-    return nullptr;
-  }
-  src->source = imagebake::halFileSource(src->file);
-  if (!src->source.openSource(size)) {
-    delete src;
-    return nullptr;
-  }
-  return src;
-}
-
-void jpegClose(void* handle) {
-  auto* src = reinterpret_cast<JpegFileSource*>(handle);
-  if (src != nullptr) {
-    src->source.closeSource();
-    delete src;
-  }
-}
-
-// JPEGDEC tracks file position via pFile->iPos internally (e.g. JPEGGetMoreData
-// checks iPos < iSize to decide whether more data is available). The callbacks
-// MUST maintain iPos to match the actual source position, otherwise progressive
-// JPEGs with large headers fail during parsing.
-int32_t jpegRead(JPEGFILE* pFile, uint8_t* pBuf, int32_t len) {
-  auto* handle = reinterpret_cast<JpegFileSource*>(pFile->fHandle);
-  if (handle == nullptr) return 0;
-  const int32_t bytesRead = handle->source.readSource(pBuf, len);
-  if (bytesRead < 0) return 0;
-  pFile->iPos += bytesRead;
-  return bytesRead;
-}
-
-int32_t jpegSeek(JPEGFILE* pFile, int32_t pos) {
-  auto* handle = reinterpret_cast<JpegFileSource*>(pFile->fHandle);
-  if (handle == nullptr) return -1;
-  if (!handle->source.seekSource(pos)) return -1;
-  pFile->iPos = pos;
-  return pos;
-}
 
 // JPEGDEC object is ~17 KB due to internal decode buffers.
 // Heap-allocate on demand so memory is only used during active decode.
