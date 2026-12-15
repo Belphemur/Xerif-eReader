@@ -492,7 +492,10 @@ bool ProgressManager::willMigrateLegacyCache(const char* bookPath, const char* c
 
 bool ProgressManager::migrateLegacyEpubCache(const char* bookPath, const char* cacheDir, const char* newCachePath,
                                              const MigrationProgressFn progressFn, void* progressCtx) {
-  if (!willMigrateLegacyCache(bookPath, cacheDir, newCachePath)) return false;
+  // Same availability guard as willMigrateLegacyCache(), but one inspection:
+  // the reader's probe is the only pre-check, and migration re-verifies once
+  // so a direct caller still gets the full eligibility contract.
+  if (diskMutex_ == nullptr || current_ == nullptr) return false;
   LegacyMigrationPlan plan;
   if (!inspectLegacyMigration(bookPath, cacheDir, newCachePath, &plan)) return false;
 

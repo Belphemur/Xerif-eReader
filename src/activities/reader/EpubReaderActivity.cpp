@@ -977,10 +977,12 @@ bool EpubReaderActivity::loadBook() {
     GUI.fillPopupProgress(renderer, migrationUi.popupRect, 0);
   }
   // Rename path: bar at 0% before the single rename call, 100% after it. The
-  // copy fallback drives real per-chunk bytes through the callback.
-  progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", newCachePath.c_str(),
-                                         migratingCache ? onMigrationCopyProgress : nullptr,
-                                         migratingCache ? &migrationUi : nullptr);
+  // copy fallback drives real per-chunk bytes through the callback. The probe
+  // above is the one pre-check; ineligible opens skip migration entirely.
+  if (migratingCache) {
+    progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", newCachePath.c_str(),
+                                           onMigrationCopyProgress, &migrationUi);
+  }
   if (migratingCache) {
     if (!migrationUi.copyPathSeen) {
       GUI.fillPopupProgress(renderer, migrationUi.popupRect, 100);
