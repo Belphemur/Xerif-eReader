@@ -309,6 +309,12 @@ class EpubReaderActivity final : public ReaderActivity {
   // stopFibpWorker). Inert on non-PSRAM builds (stub).
   ImagePredecodeWorkerPtr imagePredecode_;
   bool imagePredecodeBegun_ = false;
+  // Set when the auto-sleep action cancelled a worker but its bounded join
+  // timed out. The idle loop completes the retry once the old task has
+  // actually stopped and re-arms the worker if reading continues; cancellation
+  // is never cleared while the old task can still run.
+  bool sleepFibpCancelPending_ = false;
+  bool sleepImageCancelPending_ = false;
   // Sighting bookkeeping: one pass per (spine, generation); the worker's
   // enqueue dedupe makes re-sight cheap. The cursor spreads the full-spine
   // walk over paints (kSightPagesPerPaint page records per pass) so the
@@ -456,6 +462,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void stopFibpWorker();
   // Image-predecode wiring (lifetime mirrors stopFibpWorker's sites).
   void stopImagePredecode();
+  // Complete a deferred auto-sleep worker cancellation + re-arm from the idle
+  // loop once the old task has stopped (no-op unless a pending flag is set).
+  void recoverSleepCancelledWorkers();
   // Sight image records from a spine's .fibp page cache into the worker
   // (§5.2): pages [firstPage, endPageExclusive) in reading order.
   // Returns the pages actually sighted (reads that completed); a caller
