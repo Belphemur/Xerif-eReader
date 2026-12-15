@@ -19,6 +19,9 @@ target_include_directories(JpegFileCallbacksTest PRIVATE
 
 target_compile_definitions(JpegFileCallbacksTest PRIVATE
   HOST_TEST=1
+  # JPEGDEC selects its stdlib header branch on __LINUX__; define it for the
+  # whole target so the test, JpegFileSource and jpegdec_impl.cpp agree.
+  $<$<PLATFORM_ID:Linux>:__LINUX__>
 )
 
 target_link_libraries(JpegFileCallbacksTest PRIVATE

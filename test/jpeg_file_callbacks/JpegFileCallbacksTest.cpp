@@ -87,8 +87,11 @@ class JpegFileCallbacksTest : public ::testing::Test {
 };
 
 TEST_F(JpegFileCallbacksTest, OpenReportsSizeAndChunkedReadsReassembleFixture) {
+  const int baselineHandles = HalFile::liveHandleCount;
+
   OpenFixture opened = openFixture();
   ASSERT_NE(opened.handle, nullptr);
+  ASSERT_EQ(HalFile::liveHandleCount, baselineHandles + 1);
 
   std::vector<uint8_t> received(kFixtureSize);
   size_t offset = 0;
@@ -111,14 +114,19 @@ TEST_F(JpegFileCallbacksTest, OpenReportsSizeAndChunkedReadsReassembleFixture) {
   EXPECT_EQ(opened.file.iPos, kFixtureSize);
 
   jpegClose(opened.handle);
+  EXPECT_EQ(HalFile::liveHandleCount, baselineHandles);
   jpegClose(nullptr);  // closing a null handle is a safe no-op
+  EXPECT_EQ(HalFile::liveHandleCount, baselineHandles);
 
-  // The handle was released per open: a fresh open succeeds and reads again.
+  // The handle was released per open: a fresh open succeeds, gets its own
+  // handle and reads from offset zero again.
   OpenFixture reopened = openFixture();
   ASSERT_NE(reopened.handle, nullptr);
+  ASSERT_EQ(HalFile::liveHandleCount, baselineHandles + 1);
   EXPECT_EQ(jpegRead(&reopened.file, &extra, 1), 1);
   EXPECT_EQ(extra, kJpegFixture[0]);
   jpegClose(reopened.handle);
+  EXPECT_EQ(HalFile::liveHandleCount, baselineHandles);
 }
 
 TEST_F(JpegFileCallbacksTest, SeekStartMidAndPastEof) {
