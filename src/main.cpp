@@ -87,6 +87,7 @@
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
+#include "util/InactivityClock.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
@@ -2026,9 +2027,14 @@ void loop() {
                          mappedInputManager.hasRemoteClick();
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
-  if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
-      (debugWebServer && debugWebServer->isRunning())) {
-    lastActivityTime = millis();         // Reset inactivity timer
+  const bool debugWebServerRunning = debugWebServer && debugWebServer->isRunning();
+  // Inactivity clock = user input only. preventAutoSleep() is a CPU-governor
+  // liveness hint, NOT activity — a latched worker/session must never pin the
+  // auto-sleep timeout at "now" (the 2026-12-14 x4pro auto-sleep latch).
+  if (inactivity::shouldResetInactivity(userInput, debugWifiConnecting, debugWebServerRunning)) {
+    lastActivityTime = millis();  // Reset inactivity timer
+  }
+  if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting || debugWebServerRunning) {
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
     // GT911 idle sleep (design 2026-09-24-gt911-idle-sleep.md §3 Tier B): the
     // controller is parked after GT911_IDLE_SLEEP_MS of silence; any activity
