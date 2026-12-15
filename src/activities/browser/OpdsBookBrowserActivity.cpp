@@ -1,6 +1,7 @@
 #include "OpdsBookBrowserActivity.h"
 
 #include <Arduino.h>
+#include <Epub/converters/ImageFormatSniff.h>
 #include <FontCacheManager.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
@@ -996,15 +997,10 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
   if (coverHref.empty()) return;
 
   const std::string url = UrlUtils::buildUrl(docUrl, coverHref);
-  // The decoder factory picks JPEG vs PNG by file extension; name the temp to
-  // match. Default to JPEG (the common case, and content-negotiated URLs with
-  // no extension).
-  std::string lower;
-  lower.reserve(url.size());
-  for (const char c : url) lower += static_cast<char>((c >= 'A' && c <= 'Z') ? c + 32 : c);
-  const bool isPng = lower.find(".png") != std::string::npos;
-  std::string tmp = "/.crosspoint/opds_cover";
-  tmp += isPng ? ".png" : ".jpg";
+  // Stage extension-neutral, then decide the format from the payload bytes.
+  // The decoder factory selects its converter by extension, so publish under
+  // the extension that matches the actual magic, never the URL or Content-Type.
+  std::string tmp = "/.crosspoint/opds_cover.tmp";
 
   if (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP) {
     LOG_INF("OPDS", "Skipping cover: low heap");
@@ -1019,7 +1015,48 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
     if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());
     return;
   }
-  detailCoverPath = std::move(tmp);
+
+  ImageFormat format = ImageFormat::Unknown;
+  bool headerReadFailed = false;
+  {
+    HalFile file;
+    if (Storage.openFileForRead("OPDS", tmp, file)) {
+      uint8_t header[kImageFormatSniffBytes] = {};
+      size_t got = 0;
+      while (got < sizeof(header)) {
+        const int n = file.read(header + got, sizeof(header) - got);
+        if (n < 0) {
+          headerReadFailed = true;
+          break;
+        }
+        if (n == 0) break;
+        got += static_cast<size_t>(n);
+      }
+      file.close();
+      if (!headerReadFailed) format = sniffImageFormat(header, got);
+    }
+  }
+  if (headerReadFailed) {
+    LOG_ERR("OPDS", "Failed to read cover header");
+    if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());
+    return;
+  }
+
+  const char* extension = imageFormatExtension(format);
+  if (!imageFormatIsDecodable(format) || extension[0] == '\0') {
+    LOG_INF("OPDS", "Cover is %s (unsupported) — skipping", imageFormatName(format));
+    if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());
+    return;
+  }
+
+  std::string target = "/.crosspoint/opds_cover";
+  target += extension;
+  if (!Storage.replaceFile(tmp.c_str(), target.c_str())) {
+    LOG_ERR("OPDS", "Failed to publish cover: %s", target.c_str());
+    if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());
+    return;
+  }
+  detailCoverPath = std::move(target);
 }
 
 // Formats the availability and metadata lines of the details page.

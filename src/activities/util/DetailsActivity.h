@@ -60,6 +60,9 @@ class DetailsActivity final : public Activity, private UiAppHost {
   freeink::ui::PublicationPageProps pageProps{};
   // Description area the layout reserved, recorded by paintDescription.
   freeink::ui::Rect coverRect{};  // recorded by paintCover; decoded in render()
+  // Latched after one failed cover decode: buildScreen then uses the
+  // text-only hero layout instead of repainting a blank reserved rectangle.
+  bool coverDecodeFailed = false;
   freeink::ui::Rect descriptionRect{};
   freeink::ui::Rect laidOutRect{};
   // First styled page of an HTML description; empty until laid out.
