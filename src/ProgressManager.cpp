@@ -569,6 +569,14 @@ bool ProgressManager::migrateLegacyEpubCache(const char* bookPath, const char* c
   // directory rename makes the legacy dir BE the new dir (instant, no data
   // movement). A failed rename or a destination with real cache state takes
   // the copy-merge fallback below, which keeps the legacy dir intact.
+  //
+  // SdFat's directory rename is not power-loss atomic: it creates the new
+  // directory entry, then removes the old one (FatFile::rename). Power loss in
+  // that window leaves both names aliasing one cluster. Next open still
+  // restores: Epub::findCachePath returns the new key, progress.bin already
+  // exists there so no re-migration runs, and the shared bytes are valid. The
+  // alias is an accepted residual (ADR 2026-12-12 §9): a manual deletion of
+  // the stale legacy name on the card could free the shared chain.
   bool canRename = false;
   if (!Storage.exists(plan.newPath.c_str())) {
     canRename = true;
