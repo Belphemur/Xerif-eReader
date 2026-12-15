@@ -5,7 +5,7 @@ folder — **do not hand-edit**; edit the record, then run
 `python3 scripts/build_design_index.py`. The repo-root `AGENTS.md` links
 here and is not updated per record.
 
-**65 top-level records.** One file per decision
+**66 top-level records.** One file per decision
 (`YYYY-MM-DD-topic.md`); the date+slug is the identity — never renumber
 or reuse one. A superseding decision is a NEW record that flips the old
 one's Status to superseded; accepted records are never rewritten in
@@ -84,6 +84,7 @@ regeneration.
 | [2026-12-01-decryption-seam-consolidation.md](2026-12-01-decryption-seam-consolidation.md) | One decryption seam for both reader engines | Draft for owner review — directive: "Consolidation now, already | 2026-12-01 |
 | [2026-12-11-fibp-short-chain-prefetch.md](2026-12-11-fibp-short-chain-prefetch.md) | Short-chapter chain prefetch — keep indexing past a short next chapter | Draft for owner review | 2026-12-11 |
 | [2026-12-12-progress-rename-migration.md](2026-12-12-progress-rename-migration.md) | Legacy progress migration by folder rename — instant, with a hash spinner and a rename bar | Draft for owner review (implementation proceeding) | 2026-12-12 |
+| [2026-12-14-auto-sleep-timeout-latch.md](2026-12-14-auto-sleep-timeout-latch.md) | Auto-sleep timeout latch — decouple the inactivity clock from preventAutoSleep() and bound worker non-progress waits | Draft for owner review (implementation proceeding) | 2026-12-14 |
 
 ## Not in force
 
