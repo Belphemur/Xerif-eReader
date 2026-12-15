@@ -2293,13 +2293,13 @@ void loop() {
       if (!display.refreshBusy() && millis() - lastActivityTime >= HalPowerManager::EPD_IDLE_POF_MS) {
         display.powerOffScreen();
       }
- (fix: stop parking the GT911 touchscreen from the idle trunk)
-      // Sleep in short slices and wake the poll as soon as a button contact closes.
-      // or a touch controller report (upstream #4773); consumeTouchEdge() is a
-      // no-op on Xerif builds. InputManager commits a press only when two
-      // consecutive polls agree, so a press shorter than one 50 ms sleep could
-      // land in a single sample and be lost.
-      const unsigned long idleStart = millis();
+      (fix : stop parking the GT911 touchscreen from the idle trunk)
+          // Sleep in short slices and wake the poll as soon as a button contact closes.
+          // or a touch controller report (upstream #4773); consumeTouchEdge() is a
+          // no-op on Xerif builds. InputManager commits a press only when two
+          // consecutive polls agree, so a press shorter than one 50 ms sleep could
+          // land in a single sample and be lost.
+          const unsigned long idleStart = millis();
       while (millis() - idleStart < 50) {
         delay(10);
         if (gpio.anyPhysicalButtonHeld() || gpio.consumeTouchEdge()) {
