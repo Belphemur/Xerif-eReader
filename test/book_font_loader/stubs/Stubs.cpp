@@ -67,6 +67,10 @@ uint32_t HalFile::modificationTime() {
 
 HalFile HalStorage::open(const char* path) {
   HalFile f;
+  if (failOpens.count(path) != 0) {
+    f.everOpened = true;
+    return f;
+  }
   if (dirs.count(path) != 0) {
     f.dir = true;
     f.path = &*dirs.find(path);

@@ -3131,6 +3131,15 @@ void EpubReaderActivity::beginLoanTimeSync() {
   });
 }
 
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+void EpubReaderActivity::profNoteFirstRenderComplete() {
+  if (!profFirstRenderStarted || profFirstRenderLogged || lastRenderCompleteMs == 0) return;
+  profFirstRenderLogged = true;
+  LOG_INF("PROF", "phase=first_render dur=%lu spine=%d",
+          static_cast<unsigned long>(lastRenderCompleteMs - profFirstRenderStartMs), currentSpineIndex);
+}
+#endif
+
 void EpubReaderActivity::render(RenderLock&& lock) {
   if (loadFailurePopup.isActive()) {
     renderer.clearScreen();
@@ -3138,19 +3147,16 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     return;
   }
 #if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
-  // The first completed paint is the wake path's readability boundary; the
-  // render wrapper runs again for every later frame, so log it once.
-  const bool profFirstPaint = lastRenderCompleteMs == 0;
-  const uint32_t profFirstRenderStartMs = millis();
-  if (profFirstPaint) LOG_INF("PROF", "phase=first_render start");
-#endif
-  ReaderActivity::render(std::move(lock));
-#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
-  if (profFirstPaint && lastRenderCompleteMs != 0) {
-    LOG_INF("PROF", "phase=first_render dur=%lu spine=%d",
-            static_cast<unsigned long>(millis() - profFirstRenderStartMs), currentSpineIndex);
+  // The first completed paint is the wake path's readability boundary; start
+  // the bracket once, then emit it at the exact commit assignment below rather
+  // than after the wrapper's post-commit work.
+  if (lastRenderCompleteMs == 0 && !profFirstRenderStarted) {
+    profFirstRenderStartMs = millis();
+    profFirstRenderStarted = true;
+    LOG_INF("PROF", "phase=first_render start");
   }
 #endif
+  ReaderActivity::render(std::move(lock));
 }
 
 bool EpubReaderActivity::remoteShortcut(const bool readerMenu) {
@@ -3648,6 +3654,9 @@ void EpubReaderActivity::renderBook() {
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
 #endif
     lastRenderCompleteMs = millis();
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+    profNoteFirstRenderComplete();
+#endif
 #ifdef READING_STATS_ENABLED
     pageShownAtMs = millis();
 #endif
@@ -4834,6 +4843,9 @@ void EpubReaderActivity::ttfCommitFrame(const freeink::book::Page& page, const f
     // the last plane pass has walked it.
     ttf_->scratch().release(scratchMark);
     lastRenderCompleteMs = millis();
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+    profNoteFirstRenderComplete();
+#endif
 #if defined(CROSSPOINT_FONT_BACKEND_FT) && CROSSPOINT_FONT_BACKEND_FT
     LOG_DBG("REND", "reader gray render stack high-water=%u bytes",
             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
@@ -4876,6 +4888,9 @@ void EpubReaderActivity::ttfCommitFrame(const freeink::book::Page& page, const f
     renderer.waitRefreshComplete();
   }
   lastRenderCompleteMs = millis();
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  profNoteFirstRenderComplete();
+#endif
 #if defined(CROSSPOINT_FONT_BACKEND_FT) && CROSSPOINT_FONT_BACKEND_FT
   // In-render stack probe: the post-render REND telemetry never ran for the
   // crashing reader renders — measure the reader path's own high-water HERE,

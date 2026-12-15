@@ -139,11 +139,19 @@ candidate with mtime 0 marks the tree un-registrable for that boot (return
    `families_`/`familyCount_` and log
    `[BFNT] Font manifest restored from registry (...)`.
 3. Otherwise run `scanFonts()` (hidden then visible) and, on the FT backend,
-   `refineStyles()`, then `saveManifestRegistry(fp)` when the walk completed
-   and the fingerprint is valid.
+   `refineStyles()` over the families that were discovered, then
+   `saveManifestRegistry(fp)` only when the walk completed, refinement
+   completed, and the fingerprint is valid.
 
-`scanFonts()` gains a completion return so an OOM scratch failure never
-publishes an incomplete manifest under a valid tree fingerprint.
+`scanFonts()` gains a completion return so an OOM scratch failure, an existing
+root open failure, or a family-folder open failure never publishes an
+incomplete manifest under a valid tree fingerprint. `refineStyles()` returns a
+completion flag; a transient face open/read (`InspectResult::Unavailable`) or
+scratch allocation failure still leaves the discovered families usable for the
+current boot but suppresses publication. Unsupported font data keeps the
+filename-derived roles as the deterministic fallback and still counts as a
+complete refinement. A lone candidate whose stem exceeds the style-inference
+buffer derives a truncated lowercase stem for the required non-empty face name.
 
 **Interaction with `selectFamily()` / `ensureLoaded()`**: unchanged. The
 restored manifest is the same `FamilyInfo` array the full path builds; the
@@ -154,14 +162,17 @@ FIBP generation identity and cache invalidation are untouched.
 
 Port of `59ec4ea7f` from `wt/wake-resume-bench`:
 
-- 20-byte fixed record `/.crosspoint/font_hint_verdict.bin` (atomic temp +
-  replace) `{magic HVRD, version, key, policyTag, sizePt, mask, reserved}`.
+- 24-byte fixed record `/.crosspoint/font_hint_verdict.bin` (atomic temp +
+  replace) `{magic HVRD, version, key, policyTag, checksum, sizePt, mask,
+  reserved}`. The FNV checksum covers every stored field including `mask`;
+  decode also rejects mask bits outside the four face slots.
 - `key` = the exact `fingerprint_` passed to `reuseHintVerdicts()`;
   `sizePt` = `currentHintProbeSizePt()` captured at verdict time;
   `mask` = per-slot degrade mask; `policyTag` = FNV over
   `kHintConsumerStackBytes`, `kHintProbeStackBudgetBytes`,
-  `kHintProbeTaskStackBytes`, requested hinting mode, interpreter version and
-  backend tag. A changed measurement rule invalidates the record.
+  `kHintProbeTaskStackBytes`, requested hinting mode, interpreter version,
+  backend tag, `kInitSizePx` and the stress glyph-set/size-formula hash. A
+  changed measurement rule invalidates the record.
 - `begin()` restores the record into `hintVerdictKey_/Mask_/SizePt_` after
   `releaseResidentCaches()` (which clears the in-memory fields at
   `:1022-1027`). `ensureLoaded()` then calls `reuseHintVerdicts()`.
@@ -177,16 +188,20 @@ In `SleepActivity::resolveCoverBmpPath()` after computing `cropped` /
 `originalThresholds` and constructing `Epub lastEpub(bookPath, "/.crosspoint")`
 (cache-path key only, no `load()`):
 
-- PSRAM builds, EPUB extension: compute `identityHeight` exactly as the
-  generation block does (`GUI.homeCoverThumbHeight(renderer)` falling back to
-  the theme metrics) and probe `lastEpub.getCoverCachePath(identityHeight,
-  cropped)` with `imagebake::coverBitmapIsValid(..., Cover)`. On a valid cover
-  section return that path immediately — neither the sleep-entry staging call
+- PSRAM builds, EPUB extension: first run `Epub::verifyProtectionAccess()`
+  (the same content-protection/loan check `load()` performs) so an expired
+  loan or removed key never serves a cached cover; then compute
+  `identityHeight` exactly as the generation block does
+  (`GUI.homeCoverThumbHeight(renderer)` falling back to the theme metrics) and
+  probe `lastEpub.getCoverCachePath(identityHeight, cropped)` with
+  `imagebake::coverBitmapIsValid(..., Cover)`. On a valid cover section return
+  that path immediately — neither the sleep-entry staging call
   (`src/main.cpp:907` → `stageAutoPowerOffCover` → `resolveCoverBmpPath`) nor
   `renderCoverSleepScreen()` parses the archive.
-- Non-PSRAM builds: probe `lastEpub.getCoverBmpPath(cropped,
-  originalThresholds)` with `Storage.exists` — the exact early return
-  `Epub::generateCoverBmp()` already takes before needing metadata.
+- Non-PSRAM builds: run the same protection check for EPUB files, then probe
+  `lastEpub.getCoverBmpPath(cropped, originalThresholds)` with `Storage.exists`
+  — the exact early return `Epub::generateCoverBmp()` already takes before
+  needing metadata.
 - Miss: today's `lastEpub.load(true, true)` → `generateCoverCache()` →
   `generateCoverBmp()` chain, unchanged. The cold sleep therefore parses once
   at staging, generates the cache, and the cover render's fast path then hits.
@@ -213,7 +228,10 @@ renderer (`renderShutdownImageFramed`, `allowAbsolutePlanes=false`) and the
 transparent-overlay modes keep their overlay path unchanged. Result: the
 default cover sleep now reaches the same absolute path as a progress-disabled
 cover, and the deferred pre-clean remains the base pass's ghosting
-protection.
+protection. Because a full-screen absolute pass activates the panel only at
+`displayGrayBuffer()`, it backs up the rendered B/W framebuffer; if a plane
+pass fails, the backup is restored and activated as the B/W cover so the
+previous screen is never left on the panel.
 
 ## 6. Risks and rejected alternatives
 
@@ -282,3 +300,4 @@ expectations, in log terms:
 | Date | Change |
 | --- | --- |
 | 2026-12-15 | Initial record: B1a manifest registry, B1b durable hint verdict (ported content-keyed design), B2a warm cover resolution without epub parse, B2b absolute-plane progress text. |
+| 2026-12-15 | Review round 4 hardening: hint verdict record gains a full-field checksum (24 B), mask range validation, probe-geometry policy inputs, and web-upload protection for the two internal font caches; manifest publication requires complete scan and refinement and handles over-long lone-file stems; warm cover fast path re-checks content protection; absolute sleep-cover failure restores the B/W base; stage-map soak docs fixed (setup-relative durations, TTFB filter, SD debug log prerequisite). |

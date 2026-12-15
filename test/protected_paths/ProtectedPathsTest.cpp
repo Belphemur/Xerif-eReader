@@ -34,6 +34,10 @@ TEST(ProtectedPaths, NamesSdFatWouldTrimOrAliasStillMatch) {
 }
 
 TEST(ProtectedPaths, EverythingElseStaysReachable) {
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/font_hint_verdict.bin"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/font_hint_verdict.bin.tmp"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/fonts/manifest.bin"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/fonts/manifest.bin.tmp"));
   EXPECT_FALSE(isSensitivePath("/.crosspoint/settings.json"));
   EXPECT_FALSE(isSensitivePath("/.crosspoint/library.idx"));
   EXPECT_FALSE(isSensitivePath("/.crosspoint/month-wallpaper.json"));

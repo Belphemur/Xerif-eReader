@@ -65,10 +65,10 @@ int64_t nowUs() {
 
 int64_t elapsedUs(const int64_t start) { return nowUs() - start; }
 
-void printStage(const char* name, const std::vector<int64_t>& samples) {
+bool printStage(const char* name, const std::vector<int64_t>& samples) {
   if (samples.empty()) {
     std::printf("bench stage=%s FAILED\n", name);
-    return;
+    return false;
   }
   std::vector<int64_t> sorted = samples;
   std::sort(sorted.begin(), sorted.end());
@@ -76,23 +76,25 @@ void printStage(const char* name, const std::vector<int64_t>& samples) {
   const int64_t median = n % 2 != 0 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
   std::printf("bench stage=%s median_us=%lld min_us=%lld max_us=%lld reps=%zu\n", name, static_cast<long long>(median),
               static_cast<long long>(sorted.front()), static_cast<long long>(sorted.back()), n);
+  return true;
 }
 
 // Report one warmup-discarded repetition per measured call. A negative
-// duration marks a failed operation; the stage name is printed as FAILED.
+// duration marks a failed operation; the stage name is printed as FAILED and
+// the caller's failed flag is set so main() exits nonzero.
 template <typename Fn>
-void runStage(const char* name, const int reps, Fn&& measure) {
+bool runStage(const char* name, const int reps, Fn&& measure) {
   (void)measure();  // warmup: file cache, allocator and FT library are warm
   std::vector<int64_t> samples;
   for (int i = 0; i < reps; ++i) {
     const int64_t us = measure();
     if (us < 0) {
       printStage(name, {});
-      return;
+      return false;
     }
     samples.push_back(us);
   }
-  printStage(name, samples);
+  return printStage(name, samples);
 }
 
 class FileSource final : public BookSource {
@@ -351,9 +353,9 @@ int main(int argc, char** argv) {
     return 1;
   }
   catalogBuild.push_back(elapsedUs(buildStart));
-  printStage("catalog_build", catalogBuild);
+  bool anyStageFailed = !printStage("catalog_build", catalogBuild);
 
-  runStage("catalog_open_zip", reps, [&]() -> int64_t {
+  anyStageFailed |= !runStage("catalog_open_zip", reps, [&]() -> int64_t {
     std::vector<uint8_t> arenaBytes(256 * 1024);
     Arena arena(arenaBytes.data(), arenaBytes.size());
     ZipCatalog zip;
@@ -366,7 +368,7 @@ int main(int argc, char** argv) {
 
   std::vector<uint8_t> catalogArenaBytes(512 * 1024);
   std::vector<uint8_t> catalogScratchBytes(64 * 1024);
-  runStage("catalog_open_book", reps, [&]() -> int64_t {
+  anyStageFailed |= !runStage("catalog_open_book", reps, [&]() -> int64_t {
     Arena bookArena(catalogArenaBytes.data(), catalogArenaBytes.size());
     Arena scratch(catalogScratchBytes.data(), catalogScratchBytes.size());
     BookCatalog catalog;
@@ -387,7 +389,7 @@ int main(int argc, char** argv) {
   FontChain layoutFonts;
   layoutFonts.add(&layoutFace, freeink::book::StyleNone);
 
-  runStage("font_face_load", reps, [&]() -> int64_t {
+  anyStageFailed |= !runStage("font_face_load", reps, [&]() -> int64_t {
     FtFont faceA;
     FtFont faceB;
     const int64_t t0 = nowUs();
@@ -464,8 +466,8 @@ int main(int argc, char** argv) {
     buildSamples.push_back(buildUs);
     openSamples.push_back(openUs);
   }
-  printStage("fibp_build", buildSamples);
-  printStage("fibp_cache_open", openSamples);
+  anyStageFailed |= !printStage("fibp_build", buildSamples);
+  anyStageFailed |= !printStage("fibp_cache_open", openSamples);
 
   // Resume-chapter equivalent: open chapter cache, lay out + render its first
   // page. Here the face is already warm, so this isolates layout/paint cost.
@@ -473,7 +475,7 @@ int main(int argc, char** argv) {
   const FrameTarget target{framebuffer.data(),         params.pageWidth,
                            params.pageHeight,          static_cast<int16_t>(params.pageWidth / 8),
                            FrameFormat::Mono1Dithered, FrameRotation::None};
-  runStage("first_page_layout", reps, [&]() -> int64_t {
+  anyStageFailed |= !runStage("first_page_layout", reps, [&]() -> int64_t {
     std::fill(framebuffer.begin(), framebuffer.end(), 0xFF);
     std::vector<uint8_t> layoutBytes(256 * 1024);
     std::vector<uint8_t> parseArenaBytes(128 * 1024);
@@ -498,5 +500,5 @@ int main(int argc, char** argv) {
 
   std::printf("fixture: epub=%s chapter=%s spine=%u pages=%u font=%s ink_bits=%zu\n", epub.c_str(), book.href(),
               static_cast<unsigned>(book.spineIndex()), builtPages, atkinsonPath, inkBits);
-  return 0;
+  return anyStageFailed ? 1 : 0;
 }

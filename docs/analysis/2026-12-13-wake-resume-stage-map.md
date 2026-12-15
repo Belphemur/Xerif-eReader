@@ -22,8 +22,8 @@ milestone whose implicit start is chip reset or setup entry (noted below).
 
 | Phase | Anchor | What it brackets | Expected cost class |
 | --- | --- | --- | --- |
-| `wake_to_setup` | `src/main.cpp:1106-1134` | Reset → first serial-ready log line. The 250 ms USB-serial wait in `src/main.cpp:1121-1128` is inside this stage on dev builds. | Serial/startup fixed cost |
-| `wake_reason` | `src/main.cpp:1197-1201` | Same reset-relative clock, annotated with `gpio.getWakeupReason()` (`lib/hal/HalGPIO.cpp:473`). Reads the existing value; no second read. | Milestone only |
+| `wake_to_setup` | `src/main.cpp:1106-1134` | Setup entry → first serial-ready log line. The 250 ms USB-serial wait in `src/main.cpp:1121-1128` is inside this stage on dev builds. `dur=` is setup-entry-relative; the log line's own `[ms]` prefix is reset-relative. | Serial/startup fixed cost |
+| `wake_reason` | `src/main.cpp:1197-1201` | Setup entry → wake-reason read, annotated with `gpio.getWakeupReason()` (`lib/hal/HalGPIO.cpp:473`). Same setup-entry origin as `wake_to_setup`; its `[ms]` prefix is reset-relative. Reads the existing value; no second read. | Milestone only |
 | `boot_pre_display` | `src/main.cpp:1433` | Setup entry → display setup: `Storage.begin()`, APP_STATE/SETTINGS/RECENT_BOOKS/KOREADER/OPDS loads (`src/main.cpp:1277-1318`), clock/trusted-time, `bleturner::begin()` (`src/main.cpp:1324`). | SD I/O bound (small files) + CPU |
 | `boot_display` | `src/main.cpp:1434-1441` → `setupDisplayAndFonts()` `src/main.cpp:1023-1091` | `display.begin(seamless)` (`src/main.cpp:1037`), renderer/font-cache registration, `sdFontSystem.begin()` (`:1065`), `fontLoader.begin()` + `selectFamily()` (`:1073-1084`), `ttfUiFallback.update()` (`:1090`) and the first `ensureLoaded()` it triggers. | CPU + SD font reads + PSRAM allocation + hint-probe task |
 | `reader_open` | `src/main.cpp:1543-1548` → `ActivityManager::goToReader()` `src/activities/ActivityManager.cpp:380`, `replaceActivity()` `:282-294` | Reader construction, `onEnter()`, `loadBook()` and all nested open stages. At boot there is no current activity, so `replaceActivity()` calls `onEnter()` synchronously (`src/activities/ActivityManager.cpp:293`); this is the outer stage, not a disjoint slice. | SD I/O + CPU (container) |
@@ -33,7 +33,7 @@ milestone whose implicit start is chip reset or setup entry (noted below).
 | `ttf_open` | `src/activities/reader/EpubReaderActivity.cpp:1035-1046` → `src/activities/reader/TtfBookRuntime.cpp:82-138` | `ttf_->open()` only: book source, arena allocation, catalog open from SD, and catalog build if the cached catalog is absent/stale (`TtfBookRuntime.cpp:99-137`). The existing `TTFB Catalog open` line at `:137` remains. `ok=` reports the call result. | SD I/O + CPU |
 | `progress_load` | `src/activities/reader/EpubReaderActivity.cpp:1080-1088` | `progressManager.openBookTtf()` plus `loaded=` verdict. | SD I/O (small) |
 | `chapter_cache` (existing) | `src/activities/reader/TtfBookRuntime.cpp:156-176`; first wake call at `src/activities/reader/EpubReaderActivity.cpp:4184` | One chapter-cache open/close, reported with `ms=` and `readAt=` by the existing unconditional `TTFB openChapterCache` line. Not duplicated by this round. | SD I/O bound |
-| `first_render` | `src/activities/reader/EpubReaderActivity.cpp:3069-3088` → `renderBookTtf()` `:4004`, `ttfCommitFrame()` `:4713` | First render pass that reaches `lastRenderCompleteMs != 0` (`EpubReaderActivity.cpp:4771`, `:4813`): layout generation, cache/probe, page paint, chrome, and display commit. `dur=` is the render-wrapper portion; the line's own `[ms]` prefix is reset-relative. | CPU (FT raster) + display refresh bound |
+| `first_render` | `src/activities/reader/EpubReaderActivity.cpp:3069-3088` → `renderBookTtf()` `:4004`, `ttfCommitFrame()` `:4713` | First render pass that reaches `lastRenderCompleteMs != 0` (`EpubReaderActivity.cpp:4771`, `:4813`): layout generation, cache/probe, page paint, chrome, and display commit. The `dur=` milestone is emitted at the `lastRenderCompleteMs` assignment (not after post-commit wrapper work); its `[ms]` prefix is reset-relative. | CPU (FT raster) + display refresh bound |
 | `renderContents` (existing) | `src/activities/reader/EpubReaderActivity.cpp:3576-3583` | Legacy bitmap path only. `ERS Rendered page in %dms` is `LOG_DBG`, but `LOG_LEVEL=2` **does** emit it in this dev env (`lib/Logging/Logging.h:63-66`). The TTF wake path has no equivalent, which is why `first_render` was added. | Legacy cross-check |
 | `prefetch_cache_hit` (existing) | `src/activities/reader/EpubReaderActivity.cpp:1346` | Legacy `Section` prefetch only; `LOG_DBG`, emitted at `LOG_LEVEL=2`. The TTF path uses `openPrefetch()` (`src/activities/reader/TtfBookRuntime.cpp:416`), not this log. | Cross-check only |
 
@@ -42,11 +42,12 @@ Nested phases overlap (`reader_open` contains `reader_ctor`, `font_ensure`,
 
 ## 2. Cost classes and mechanism
 
-- **Serial/startup** (`wake_to_setup`, `wake_reason`): reset-relative timing.
-  The first line can only appear after `Serial.begin()` and the dev USB-serial
-  wait (`src/main.cpp:1121-1134`). It brackets reset→serial availability, not
-  the physical button press itself; the button edge that caused
-  `WakeupReason::PowerButton` is classified at `src/main.cpp:1197`.
+- **Serial/startup** (`wake_to_setup`, `wake_reason`): setup-entry-relative
+  `dur=` timing; line prefixes are reset-relative `millis()`. The first line
+  can only appear after `Serial.begin()` and the dev USB-serial wait
+  (`src/main.cpp:1121-1134`). It brackets setup entry→serial availability, not
+  reset→serial or the physical button press itself; the button edge that
+  caused `WakeupReason::PowerButton` is classified at `src/main.cpp:1197`.
 - **SD I/O bound** (`boot_pre_display`, `loadBook`, `ttf_open`,
   `progress_load`, `chapter_cache`): every wake reloads persisted state and
   reopens the book/catalog/progress/page-cache files. `openChapterCache()`
@@ -91,36 +92,47 @@ full on every wake — Quick Resume does not short-circuit those stages.
 
 New lines use `LOG_INF("PROF", ...)`:
 `phase=<snake_name> start` at the bracket opening, then
-`phase=<snake_name> dur=<ms> [fields]` at the close. Milestone lines carry
-only `dur` and are identified in §1. All new lines are inside
+`phase=<snake_name> dur=<ms> [fields]` at the close (`first_render` is a
+milestone emitted at its commit assignment). Milestone lines carry only `dur`
+and are identified in §1. All new lines are inside
 `#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)`; they use only stack
-`uint32_t`/`bool` temporaries, do not allocate, add no SD I/O, and change no
-control flow. `ttf_->open(...)` was assigned to a local `bool` solely to time
+`uint32_t`/`bool` temporaries, do not allocate, and change no control flow.
+They themselves add no SD I/O, but `logPrintf()` also forwards every line to
+the optional SD log sink when `SETTINGS.sdDebugLog` is enabled
+(`lib/Logging/Logging.cpp:85`), where a buffer-full append can synchronously
+write and sync the log file (`lib/Logging/LogFileSink.cpp:39,164-170`). Keep
+**SD Debug Log disabled** during a soak so the measured stages are free of
+that SD work. `ttf_->open(...)` was assigned to a local `bool` solely to time
 the call without running its branch work inside the measured window.
 
 `logPrintf()` prefixes each message with `[<millis>] [INF] [PROF] `
 (`lib/Logging/Logging.cpp:43-84`), so a serial soak can be reduced to:
 
 ```sh
-grep -F '[PROF]' serial.log | grep -E \
-  'phase=(wake_to_setup|wake_reason|boot_pre_display|boot_display|reader_open|reader_ctor|font_ensure|ttf_open|progress_load|first_render|loadBook|prefetch_cache_hit)|Catalog open|openChapterCache'
+grep -E \
+  '\[PROF\] phase=(wake_to_setup|wake_reason|boot_pre_display|boot_display|reader_open|reader_ctor|font_ensure|ttf_open|progress_load|first_render|loadBook|prefetch_cache_hit)|\[TTFB\] (Catalog open|openChapterCache)' \
+  serial.log
 ```
 
-Normalize the reset-relative timestamp for a timeline:
+This single filter keeps both `[PROF]` lines and the required `[TTFB]` lines
+(`Catalog open`, `openChapterCache`). Normalize the reset-relative timestamp
+for a timeline:
 
 ```sh
-awk '/\[INF\] \[PROF\] phase=/{ms=$1; gsub(/[^0-9]/,"",ms); $1=""; \
-     sub(/^ *\[INF\] \[PROF\] /,""); printf "%8s %s\n",ms,$0}' serial.log
+awk '/\[(INF|DBG)\] \[(PROF|TTFB)\] /{ms=$1; gsub(/[^0-9]/,"",ms); $1=""; \
+     sub(/^ *\[(INF|DBG)\] /,""); printf "%8s %s\n",ms,$0}' serial.log
 ```
 
 Read the result as follows:
 
-1. `wake_to_setup dur` = reset → first serial line; `wake_reason` adds the
-   classified wake cause at the same clock.
+1. `wake_to_setup dur` = setup entry → first serial line; `wake_reason` shares
+   that setup-entry origin and adds the classified wake cause. The line's
+   `<ms>` prefix is a separate reset-relative timestamp.
 2. Pair `phase=X start` with the next `phase=X dur=...` for a stage cost.
    `boot_pre_display` and `wake_to_setup` are milestones, not pairs.
 3. `<ms>` on the `phase=first_render dur=...` line = reset → first readable
-   page; its `dur=` = time spent inside the render wrapper.
+   page (emitted when `lastRenderCompleteMs` is set); its `dur=` = time from
+   the first render-wrapper entry to that commit.
 4. `reader_open` is the outer container; subtract/compare nested phases
    rather than adding them.
 5. Existing `TTFB Catalog open`, `TTFB openChapterCache ... ms=... readAt=...`,
@@ -128,10 +140,11 @@ Read the result as follows:
    `PROF phase=prefetch_cache_hit ...` are kept verbatim and can be joined by
    timestamp.
 
-Owner soak procedure: flash `.pio/build/x4pro_profile/firmware.bin`, start
-the serial capture before pressing Power, wake from a book with Quick Resume
-enabled and with a warm chapter cache, then paste the filtered log into the
-addendum below. No measured values are asserted in this report.
+Owner soak procedure: flash `.pio/build/x4pro_profile/firmware.bin`, confirm
+**SD Debug Log is disabled** (`SETTINGS.sdDebugLog = 0`),
+start the serial capture before pressing Power, wake from a book with Quick
+Resume enabled and with a warm chapter cache, then paste the filtered log into
+the addendum below. No measured values are asserted in this report.
 
 ### Owner soak addendum (to be pasted by the owner)
 

@@ -2152,6 +2152,82 @@ TEST(FontManifestRegistry, SaveLoadRoundTripAndRejections) {
   resetStorage();
 }
 
+TEST(FontManifestRegistry, LoneLongStemFaceSavesAndRestores) {
+  resetStorage();
+  const std::string stem(64, 'a');
+  const std::string path = "/fonts/Long/" + stem + ".ttf";
+  seedFile(path, "x");
+  Storage.mtimes[path] = 0x123u;
+
+  static book::FamilyInfo fams[BookFontLoader::kMaxDiscoveredFamilies];
+  uint8_t count = 0;
+  ASSERT_TRUE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+  ASSERT_EQ(count, 1u);
+  ASSERT_EQ(fams[0].faceCount, 1u);
+  EXPECT_NE(fams[0].faces[0].name[0], '\0');
+
+  uint32_t fp = 0;
+  ASSERT_TRUE(BookFontLoader::computeFontTreeFingerprintForTest(fp));
+  book::BookFontLoader saver;
+  saver.editFamily(0) = fams[0];
+  saver.setFamilyCountForTest(1);
+  ASSERT_TRUE(saver.saveManifestRegistryForTest(fp));
+
+  book::BookFontLoader restored;
+  ASSERT_TRUE(restored.loadManifestRegistryForTest(fp));
+  ASSERT_NE(restored.familyForTest(0), nullptr);
+  EXPECT_STREQ(restored.familyForTest(0)->faces[0].name, fams[0].faces[0].name);
+  resetStorage();
+}
+
+TEST(FontManifestRegistry, IncompleteScanNeverPublishesManifest) {
+  resetStorage();
+  constexpr const char* kFace = "/fonts/Fam/Fam-Regular.ttf";
+  seedFile(kFace, "x");
+  Storage.mtimes[kFace] = 0x10u;
+
+  // A family folder that fails to open marks discovery incomplete.
+  Storage.failOpens.insert("/fonts/Fam");
+  static book::FamilyInfo fams[BookFontLoader::kMaxDiscoveredFamilies];
+  uint8_t count = 0;
+  EXPECT_FALSE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+  EXPECT_EQ(count, 0u);
+
+  // An existing root whose open fails is also incomplete (not "missing").
+  Storage.failOpens.clear();
+  Storage.failOpens.insert("/fonts");
+  count = 0;
+  EXPECT_FALSE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+
+  // begin() must not save a manifest after the incomplete scan.
+  book::BookFontLoader loader;
+  loader.begin();
+  EXPECT_EQ(Storage.files.count(font_manifest::kFilePath), 0u);
+  resetStorage();
+}
+
+#if defined(CROSSPOINT_FONT_BACKEND_FT)
+TEST(RefineStylesTest, CompletionFlagDistinguishesTransientFromUnsupported) {
+  resetStorage();
+  seedFile("/fonts/Missing/Missing-Regular.ttf", "x");
+  static book::FamilyInfo fams[BookFontLoader::kMaxDiscoveredFamilies];
+  uint8_t count = 0;
+  ASSERT_TRUE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+  ASSERT_EQ(count, 1u);
+  // A transient open failure keeps filename roles usable but reports incomplete.
+  Storage.failOpens.insert("/fonts/Missing/Missing-Regular.ttf");
+  EXPECT_FALSE(BookFontLoader::refineStylesForTest(fams, count));
+  Storage.failOpens.clear();
+  // Unsupported font bytes are a deterministic fallback and count as complete.
+  seedFile("/fonts/Garbage/Garbage-Regular.ttf", "NOTAFONT");
+  count = 0;
+  ASSERT_TRUE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+  ASSERT_EQ(count, 2u);
+  EXPECT_TRUE(BookFontLoader::refineStylesForTest(fams, count));
+  resetStorage();
+}
+#endif
+
 // ── Durable hint verdict record (design 2026-12-15-wake-resume-opt2 §5 B1b) ──
 
 TEST(HintVerdictStoreTest, RecordRoundTripRejectsCorruptionAndZeroKey) {
@@ -2162,7 +2238,7 @@ TEST(HintVerdictStoreTest, RecordRoundTripRejectsCorruptionAndZeroKey) {
   record.mask = 0x09;
   uint8_t bytes[hint_verdict::kRecordBytes] = {};
   ASSERT_TRUE(hint_verdict::encode(record, bytes));
-  EXPECT_EQ(bytes[19], 0);  // reserved byte must stay zero
+  EXPECT_EQ(bytes[hint_verdict::kOffReserved], 0);  // reserved byte must stay zero
 
   hint_verdict::Record decoded;
   ASSERT_TRUE(hint_verdict::decode(bytes, decoded));
@@ -2173,25 +2249,53 @@ TEST(HintVerdictStoreTest, RecordRoundTripRejectsCorruptionAndZeroKey) {
 
   uint8_t corrupt[hint_verdict::kRecordBytes] = {};
   memcpy(corrupt, bytes, sizeof(corrupt));
-  corrupt[0] ^= 1;  // magic
+  corrupt[hint_verdict::kOffMagic] ^= 1;  // magic
   EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
   memcpy(corrupt, bytes, sizeof(corrupt));
-  corrupt[4] = 2;  // version
+  corrupt[hint_verdict::kOffVersion] = 2;  // version
   EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
   memcpy(corrupt, bytes, sizeof(corrupt));
-  corrupt[19] = 1;  // reserved
+  corrupt[hint_verdict::kOffReserved] = 1;  // reserved
   EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
   memcpy(corrupt, bytes, sizeof(corrupt));
-  hint_verdict::putU32(corrupt + 8, 0);  // zero key is the no-verdict sentinel
+  hint_verdict::putU32(corrupt + hint_verdict::kOffKey, 0);  // zero key is the no-verdict sentinel
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+}
+
+TEST(HintVerdictStoreTest, ChecksumRejectsMaskTamperingAndOutOfRangeMask) {
+  hint_verdict::Record record;
+  record.key = 0x11223344u;
+  record.policyTag = 0xDEADBEEFu;
+  record.sizePt = 18;
+  record.mask = 0x01;
+  uint8_t bytes[hint_verdict::kRecordBytes] = {};
+  ASSERT_TRUE(hint_verdict::encode(record, bytes));
+  hint_verdict::Record decoded;
+  ASSERT_TRUE(hint_verdict::decode(bytes, decoded));
+
+  // Clearing the degrade bit without updating the checksum must be rejected.
+  uint8_t corrupt[hint_verdict::kRecordBytes] = {};
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[hint_verdict::kOffMask] = 0x00;
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+  // Even a recomputed checksum rejects bits outside the four face slots.
+  hint_verdict::Record badMask;
+  badMask.key = record.key;
+  badMask.policyTag = record.policyTag;
+  badMask.sizePt = record.sizePt;
+  badMask.mask = 0x10;
+  ASSERT_TRUE(hint_verdict::encode(badMask, corrupt));
   EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
 }
 
 TEST(HintVerdictStoreTest, PolicyTagTracksMeasurementRules) {
-  const uint32_t base = hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x46545531u);
-  EXPECT_NE(base, hint_verdict::policyTag(49153, 40960, 57344, 2, 40, 0x46545531u));
-  EXPECT_NE(base, hint_verdict::policyTag(49152, 40961, 57344, 2, 40, 0x46545531u));
-  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57345, 2, 40, 0x46545531u));
-  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 4, 40, 0x46545531u));
-  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 35, 0x46545531u));
-  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x53544231u));
+  const uint32_t base = hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x46545531u, 14, 0x12345678u);
+  EXPECT_NE(base, hint_verdict::policyTag(49153, 40960, 57344, 2, 40, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40961, 57344, 2, 40, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57345, 2, 40, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 4, 40, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 35, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x53544231u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x46545531u, 16, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x46545531u, 14, 0x87654321u));
 }

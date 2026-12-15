@@ -296,8 +296,8 @@ class BookFontLoader {
   void forceFallbackTailForTest();
   const FontChain& chainForTest() const { return chain_; }
   // Drive the §14.4 two-root discovery walk against the stub storage.
-  static void scanFontsForTest(const char* rootPath, FamilyInfo* families, uint8_t& familyCount) {
-    scanFonts(rootPath, families, familyCount);
+  static bool scanFontsForTest(const char* rootPath, FamilyInfo* families, uint8_t& familyCount) {
+    return scanFonts(rootPath, families, familyCount);
   }
   // Font-manifest registry seams: the metadata fingerprint walk and the store
   // codec/IO run against the same stub storage the production path uses.
@@ -322,7 +322,9 @@ class BookFontLoader {
   // Drives refineStyles against the stub storage (FT backend only — the
   // metadata pass needs FtFont::inspectStream; the stb backend keeps the
   // filename-derived roles).
-  static void refineStylesForTest(FamilyInfo* families, uint8_t familyCount) { refineStyles(families, familyCount); }
+  static bool refineStylesForTest(FamilyInfo* families, uint8_t familyCount) {
+    return refineStyles(families, familyCount);
+  }
 #endif
   // Force the P2 stack-probe outcome for a slot as if the probe had
   // degraded it: flips the effective options to unhinted (the device probe
@@ -535,8 +537,10 @@ class BookFontLoader {
   // Two-level family walk (design §14.4): one subfolder per family under
   // `rootPath`, hidden root scanned first so it wins on name collisions.
   // Appends into the caller's manifest (capped at kMaxDiscoveredFamilies).
-  // Returns false only when the walk could not run (scratch OOM); a missing
-  // root is a completed walk with nothing found.
+  // Returns false when the walk was incomplete (scratch OOM, an existing root
+  // or family folder failed to open); a missing root is a completed walk with
+  // nothing found. Incomplete walks still fill the discovered families for
+  // this boot but must not publish a manifest.
   static bool scanFonts(const char* rootPath, FamilyInfo* families, uint8_t& familyCount);
   // Persistent manifest registry (design 2026-12-15-wake-resume-opt2 §5 B1a):
   // metadata-only font-tree fingerprint, plus the atomic store load/save.
@@ -549,10 +553,11 @@ class BookFontLoader {
   // FtFont::inspectStream, then re-assigns the four style roles
   // deterministically (upright nearest 400 = regular, nearest 700 = bold,
   // same for the italic pair; all-italic promotion; ties break to lower
-  // weight then lexicographic path — never SD enumeration order). A face
-  // that cannot be inspected keeps its filename-inferred estimate as the
-  // pick input (the filename heuristics remain the fallback).
-  static void refineStyles(FamilyInfo* families, uint8_t familyCount);
+  // weight then lexicographic path — never SD enumeration order). An
+  // unsupported face keeps its filename-inferred estimate as the pick input;
+  // returns false when a face open/read/allocation failed transiently (the
+  // caller must then skip publishing the manifest).
+  static bool refineStyles(FamilyInfo* families, uint8_t familyCount);
 #endif
   static FontChain* builtinFallback();
   // One of the four baked Atkinson fallback faces (§14.3), owned by the

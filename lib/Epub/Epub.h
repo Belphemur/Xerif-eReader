@@ -47,6 +47,7 @@ class Epub {
   std::shared_ptr<freeink::content::ContentDecryptor> decryptor;
   // User-presentable reason the encrypted-entry accessor could not be opened.
   std::string protectionError;
+  bool protectionChecked = false;
   // Set by the thumb/cover generate calls (see lastThumbTemplate()).
   mutable std::string lastThumbTemplate_;
 
@@ -75,6 +76,9 @@ class Epub {
   ~Epub() = default;
   std::string& getBasePath() { return contentBasePath; }
   bool load(bool buildIfMissing = true, bool skipLoadingCss = false);
+  // Runs the same content-protection/loan check as load() without parsing
+  // metadata. Cached-cover fast paths must pass this before serving a cover.
+  bool verifyProtectionAccess();
   bool loadMetadata(std::string& title, std::string& author);
   bool loadSyncMetadata(SyncMetadata& metadata);
   bool clearCache() const;

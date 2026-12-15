@@ -125,6 +125,10 @@ constexpr uint32_t kHintProbeStackBudgetBytes = kHintConsumerStackBytes - kHintP
 // sizes spanning the reader's runtime range (body, ruby, large) so the
 // deepest autohint/Adobe paths are exercised.
 constexpr uint32_t kHintProbeCodepoints[] = {'A', 'g', 'M', '@', 0x00C6u, 0x2019u};
+// Derived probe sizes: body*multiplier capped at max, in addition to
+// kInitSizePx and the body size itself.
+constexpr uint16_t kHintProbeSizeMultiplier = 2;
+constexpr uint16_t kHintProbeMaxSizePx = 240;
 
 // The body point size the probe measures at, and the SIZE axis of the verdict
 // cache: the Adobe CFF depth is a function of the glyph size the probe
@@ -306,11 +310,21 @@ constexpr TickType_t kHintProbeSettleTimeoutTicks = pdMS_TO_TICKS(5000);
 // than inherit a verdict measured under different rules.
 constexpr uint32_t kHintBackendTag = 0x46545531u;  // FTU1, as in computeFingerprint
 
+// The probe's measured depth is a function of what it rasterizes, so the
+// glyph set and size formula are policy inputs alongside the stack constants.
+uint32_t hintProbeStressHash() {
+  uint32_t h = hint_verdict::foldU32(
+      0x811C9DC5u, static_cast<uint32_t>(sizeof(kHintProbeCodepoints) / sizeof(kHintProbeCodepoints[0])));
+  for (const uint32_t cp : kHintProbeCodepoints) h = hint_verdict::foldU32(h, cp);
+  h = hint_verdict::foldU32(h, kHintProbeSizeMultiplier);
+  return hint_verdict::foldU32(h, kHintProbeMaxSizePx);
+}
+
 uint32_t hintPolicyTag() {
-  return hint_verdict::policyTag(kHintConsumerStackBytes, kHintProbeStackBudgetBytes,
-                                 static_cast<uint32_t>(kHintProbeTaskStackBytes),
-                                 static_cast<uint32_t>(BookFontLoader::kRenderOptions.hinting),
-                                 BookFontLoader::kRenderOptions.interpreterVersion, kHintBackendTag);
+  return hint_verdict::policyTag(
+      kHintConsumerStackBytes, kHintProbeStackBudgetBytes, static_cast<uint32_t>(kHintProbeTaskStackBytes),
+      static_cast<uint32_t>(BookFontLoader::kRenderOptions.hinting), BookFontLoader::kRenderOptions.interpreterVersion,
+      kHintBackendTag, static_cast<uint32_t>(BookFontLoader::kInitSizePx), hintProbeStressHash());
 }
 
 bool loadHintVerdictRecord(hint_verdict::Record& out) {
@@ -354,8 +368,9 @@ void storeHintVerdictRecord(const hint_verdict::Record& record) {
 void hintProbeTaskBody(void* param) {
   auto* req = static_cast<HintProbeRequest*>(param);
   const UBaseType_t before = uxTaskGetStackHighWaterMark(nullptr);  // bytes on ESP-IDF
+  const uint16_t doubledBodyPx = static_cast<uint16_t>(req->bodyPx * kHintProbeSizeMultiplier);
   const uint16_t probeSizes[3] = {BookFontLoader::kInitSizePx, req->bodyPx,
-                                  static_cast<uint16_t>(req->bodyPx * 2 > 240 ? 240 : req->bodyPx * 2)};
+                                  doubledBodyPx > kHintProbeMaxSizePx ? kHintProbeMaxSizePx : doubledBodyPx};
   for (const uint32_t cp : kHintProbeCodepoints) {
     for (const uint16_t size : probeSizes) {
       req->face->rasterize(cp, size);
@@ -1091,14 +1106,18 @@ void BookFontLoader::begin() {
     const bool hiddenOk = scanFonts(kFontsRootHidden, families_.data(), familyCount_);
     const bool visibleOk = scanFonts(kFontsRootVisible, families_.data(), familyCount_);
     const bool scanComplete = hiddenOk && visibleOk;
+    bool refineComplete = true;
 #if defined(CROSSPOINT_FONT_BACKEND_FT) && CROSSPOINT_FONT_BACKEND_FT
-    // Face-metadata style resolution (design §14.4.1): overwrites the
-    // filename-inferred roles with the deterministic weight-based assignment.
-    if (scanComplete) refineStyles(families_.data(), familyCount_);
+    // Face-metadata style resolution (design §14.4.1): always refine the
+    // families that were discovered, even when the other root's walk failed;
+    // publication below stays gated on both steps completing.
+    refineComplete = refineStyles(families_.data(), familyCount_);
 #endif
-    if (scanComplete && treeFingerprintValid &&
+    if (scanComplete && refineComplete && treeFingerprintValid &&
         !saveManifestRegistry(families_.data(), familyCount_, treeFingerprint)) {
       LOG_DBG("BFNT", "Font manifest registry write failed");
+    } else if (!scanComplete || !refineComplete) {
+      LOG_INF("BFNT", "Font manifest not saved (incomplete %s)", !scanComplete ? "scan" : "refinement");
     }
   }
 #endif
@@ -1662,7 +1681,12 @@ bool BookFontLoader::scanFonts(const char* rootPath, FamilyInfo* families, uint8
   const int familiesBefore = familyCount;
   if (!root || !root.isDirectory()) {
     // Missing roots are normal (a card may use only one of the two roots),
-    // but the owner-visible boot log must distinguish this from a family cap.
+    // but an existing root that fails to open is incomplete discovery and must
+    // not be published as a manifest.
+    if (Storage.exists(rootPath)) {
+      LOG_ERR("BFNT", "Font root open failed: %s", rootPath);
+      return false;
+    }
     LOG_INF("BFNT", "Font root unavailable: %s", rootPath);
     return true;
   }
@@ -1697,6 +1721,7 @@ bool BookFontLoader::scanFonts(const char* rootPath, FamilyInfo* families, uint8
     return false;
   }
   ScanScratch* scratch = scratchPool ? new (scratchPool.get()) ScanScratch : scratchDram.get();
+  bool complete = true;
   char* dirName = scratch->dirName;
   char* fileName = scratch->fileName;
   char* lower = scratch->lower;
@@ -1744,7 +1769,14 @@ bool BookFontLoader::scanFonts(const char* rootPath, FamilyInfo* families, uint8
     if (subLen < 0 || static_cast<size_t>(subLen) >= kSubPathCap) continue;
 
     HalFile subdir = Storage.open(subPath);
-    if (!subdir || !subdir.isDirectory()) continue;
+    if (!subdir || !subdir.isDirectory()) {
+      // A family folder that was present during the fingerprint walk but
+      // fails to open now must not yield a partial manifest under that
+      // fingerprint. Keep scanning the remaining families for this boot.
+      LOG_ERR("BFNT", "Font family open failed: %s", subPath);
+      complete = false;
+      continue;
+    }
 
     // Extension-accepted candidates (§14.4 rule 7: a family folder with
     // exactly one .ttf/.otf registers it as Regular even without style
@@ -1862,7 +1894,20 @@ bool BookFontLoader::scanFonts(const char* rootPath, FamilyInfo* families, uint8
         FontFaceInfo& face = fam.faces[0];
         fam.faceCount = 1;
         face = {};
-        snprintf(face.name, sizeof(face.name), "%s", soloLower);
+        if (soloLower[0] != '\0') {
+          snprintf(face.name, sizeof(face.name), "%s", soloLower);
+        } else {
+          // The stem exceeded the style-inference buffer. The manifest still
+          // requires a non-empty NUL-terminated face name; derive a truncated
+          // lowercase stem from the lone filename.
+          const size_t soloLen = strlen(soloFile);
+          size_t stemLen = soloLen > 4 ? soloLen - 4 : 0;
+          if (stemLen >= sizeof(face.name)) stemLen = sizeof(face.name) - 1;
+          for (size_t i = 0; i < stemLen; ++i) {
+            face.name[i] = static_cast<char>(tolower(static_cast<unsigned char>(soloFile[i])));
+          }
+          face.name[stemLen] = '\0';
+        }
         if (snprintf(face.file, sizeof(face.file), "%s/%s", subPath, soloFile) >= static_cast<int>(sizeof(face.file))) {
           fam.faceCount = 0;
           continue;
@@ -1940,7 +1985,7 @@ bool BookFontLoader::scanFonts(const char* rootPath, FamilyInfo* families, uint8
 
   LOG_INF("BFNT", "Font root %s: %d new families (total %d/%u)", rootPath, familyCount - familiesBefore, familyCount,
           static_cast<unsigned>(kMaxDiscoveredFamilies));
-  return true;
+  return complete;
 }
 
 #if defined(CROSSPOINT_FONT_BACKEND_FT) && CROSSPOINT_FONT_BACKEND_FT
@@ -1955,16 +2000,19 @@ static unsigned long halFileInspectRead(void* ctx, unsigned long offset, unsigne
   return n < 0 ? 0 : static_cast<unsigned long>(n);
 }
 
-void BookFontLoader::refineStyles(FamilyInfo* families, uint8_t familyCount) {
+bool BookFontLoader::refineStyles(FamilyInfo* families, uint8_t familyCount) {
   using freeink::font::FtFont;
+  bool complete = true;
   for (uint8_t famIdx = 0; famIdx < familyCount; ++famIdx) {
     FamilyInfo& fam = families[famIdx];
     if (fam.faceCount == 0) continue;
 
     // Candidate weight/italic per face: filename-derived estimate, refined
     // by the face's real OS/2 weight + italic flag (inspectStream reads only
-    // the sfnt header tables — no face is retained). An unreadable face
-    // keeps the estimate, so the filename heuristics stay the fallback.
+    // the sfnt header tables — no face is retained). An unsupported font keeps
+    // the estimate, so the filename heuristics stay the fallback; a transient
+    // open/read/unavailable failure marks the refinement incomplete so the
+    // caller does not publish fallback-derived roles as durable metadata.
     uint16_t weights[kMaxFacesPerFamily];
     bool italics[kMaxFacesPerFamily];
     for (uint8_t s = 0; s < fam.faceCount; ++s) {
@@ -1972,16 +2020,22 @@ void BookFontLoader::refineStyles(FamilyInfo* families, uint8_t familyCount) {
       weights[s] = static_cast<uint16_t>(styleToWeight(fi.styleFlags));
       italics[s] = (fi.styleFlags & StyleItalic) != 0;
       HalFile f = Storage.open(fi.file);
-      if (f && !f.isDirectory()) {
-        FtFont::FaceInfo info;
-        // faceIndex -1 scans the collection (§14.4.2) and reports the first
-        // face with a Unicode cmap — for plain .ttf/.otf that is face 0.
-        if (FtFont::inspectStream(&halFileInspectRead, &f, static_cast<unsigned long>(f.fileSize()), info, nullptr, 0,
-                                  -1) == FtFont::InspectResult::Ok) {
-          weights[s] = info.weight;
-          italics[s] = info.italic;
-          fam.faces[s].faceIndex = static_cast<uint8_t>(info.faceIndex);
-        }
+      if (!f || f.isDirectory()) {
+        LOG_ERR("BFNT", "Cannot open font for metadata: %s", fi.file);
+        complete = false;
+        continue;
+      }
+      FtFont::FaceInfo info;
+      // faceIndex -1 scans the collection (§14.4.2) and reports the first
+      // face with a Unicode cmap — for plain .ttf/.otf that is face 0.
+      const FtFont::InspectResult inspected = FtFont::inspectStream(
+          &halFileInspectRead, &f, static_cast<unsigned long>(f.fileSize()), info, nullptr, 0, -1);
+      if (inspected == FtFont::InspectResult::Ok) {
+        weights[s] = info.weight;
+        italics[s] = info.italic;
+        fam.faces[s].faceIndex = static_cast<uint8_t>(info.faceIndex);
+      } else if (inspected == FtFont::InspectResult::Unavailable) {
+        complete = false;
       }
     }
 
@@ -2042,6 +2096,7 @@ void BookFontLoader::refineStyles(FamilyInfo* families, uint8_t familyCount) {
     FontFaceInfo* picked = scratchPool ? new (scratchPool.get()) FontFaceInfo[kMaxFacesPerFamily] : scratchDram.get();
     if (picked == nullptr) {
       LOG_ERR("BFNT", "OOM: refine scratch");
+      complete = false;
       continue;  // keep the filename-derived roles for this family
     }
     uint8_t pickedCount = 0;
@@ -2057,6 +2112,7 @@ void BookFontLoader::refineStyles(FamilyInfo* families, uint8_t familyCount) {
       LOG_DBG("BFNT", "Family %s: %u faces by metadata weight", fam.name, static_cast<unsigned>(pickedCount));
     }
   }
+  return complete;
 }
 #endif  // CROSSPOINT_FONT_BACKEND_FT
 #endif  // CROSSPOINT_TTF_READER || HOST_TEST (scanFonts region)
