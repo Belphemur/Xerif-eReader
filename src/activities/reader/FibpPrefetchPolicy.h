@@ -102,6 +102,11 @@ inline bool shouldStopChunk(const bool cancelled, const uint32_t currentGen, con
   return cancelled || currentGen != sessionGen;
 }
 
+// Bounded non-progress wait policy (docs/design/2026-12-14-auto-sleep-timeout-latch.md
+// §4.B/§4.D): a wait that reaches or exceeds its budget parks/exits the worker;
+// below the budget it keeps waiting.
+inline bool shouldParkWorkerAfterWait(const uint32_t waitMs, const uint32_t maxMs) { return waitMs >= maxMs; }
+
 }  // namespace fibp
 }  // namespace book
 }  // namespace freeink

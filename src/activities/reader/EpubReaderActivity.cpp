@@ -3155,7 +3155,7 @@ bool EpubReaderActivity::preventAutoSleep() {
   // builds, and a task-WDT IDLE0 starvation reboot when one computation
   // stretch at low frequency exceeded the watchdog window). The worker
   // self-exits once every spine has been attempted, so this is bounded.
-  if (fibpWorker_ != nullptr && fibpBegun_ && fibpWorker_->active()) return true;
+  if (fibpWorker_ != nullptr && fibpBegun_ && fibpWorker_->progressing()) return true;
   // A heap-paused session is stalled, not working: no pump runs below the
   // free-heap floors, so it must not hold low-power/auto-sleep hostage
   // (mirrors skipLoopDelay()).

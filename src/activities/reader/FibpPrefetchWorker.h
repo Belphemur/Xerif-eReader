@@ -128,6 +128,14 @@ class FibpPrefetchWorker {
   bool cancel();
   // True while the worker task is alive (spawning → joined).
   bool active() const { return running_.load(std::memory_order_acquire); }
+  // True while the worker is actually laying out a spine (not alive-but-idle):
+  // false while parked in a bounded wait (heap floor / params publish). The
+  // reader's preventAutoSleep() uses this instead of active() so a parked
+  // worker never latches the CPU-governor signal.
+  bool progressing() const {
+    return running_.load(std::memory_order_acquire) && building_.load(std::memory_order_acquire) != fibp::kNoChapter &&
+           !parked_.load(std::memory_order_acquire);
+  }
   // Spine the task is currently laying out (fibp::kNoChapter when idle) —
   // the reader defers its own build of that chapter to the worker.
   uint16_t buildingSpine() const { return building_.load(std::memory_order_acquire); }
@@ -144,6 +152,11 @@ class FibpPrefetchWorker {
   // budget): the worker waits instead of indexing below these.
   static constexpr size_t kMinFreeHeap = 32 * 1024;
   static constexpr size_t kMinMaxAllocHeap = 16 * 1024;
+  // Bounded non-progress waits (docs/design/2026-12-14-auto-sleep-timeout-latch.md §5):
+  // a worker parked on the heap floor self-exits after 5 s so a later trigger
+  // can respawn it; a missed params publish is abandoned after 500 ms.
+  static constexpr uint32_t kHeapFloorMaxWaitMs = 5000;
+  static constexpr uint32_t kParamsPublishMaxWaitMs = 500;
 
  private:
   static void taskTrampoline(void* arg);
@@ -200,6 +213,7 @@ class FibpPrefetchWorker {
   std::atomic<uint16_t> notifiedSpine_{fibp::kNoChapter};
   std::atomic<uint16_t> lastPrefetchFiredSpine_{fibp::kNoChapter};  // spawn dedup (notifyChapterProgress)
   std::atomic<uint16_t> building_{fibp::kNoChapter};                // spine the task is laying out
+  std::atomic<bool> parked_{false};                                 // inside a bounded non-progress wait
   std::atomic<uint16_t> resumeSpine_{fibp::kNoChapter};             // reader-requested partial resume claim
   SemaphoreHandle_t exitedSem_ = nullptr;                           // worker gives before self-delete
   SemaphoreHandle_t paramsMux_ = nullptr;                           // guards params_ scalar swaps
@@ -304,6 +318,7 @@ class FibpPrefetchWorker {
   void requestResumeClaim(uint16_t) {}
   bool cancel() { return true; }
   bool active() const { return false; }
+  bool progressing() const { return false; }
   uint16_t buildingSpine() const { return fibp::kNoChapter; }
   uint16_t buildingProgressPages() const { return 0; }
 #endif  // FIBP_WORKER_ENABLED

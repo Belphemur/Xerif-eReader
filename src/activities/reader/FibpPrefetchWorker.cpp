@@ -678,11 +678,28 @@ void FibpPrefetchWorker::run() {
     }
 
     // Heap floor (R1): wait instead of indexing into the reader's DRAM
-    // budget; the wait also re-checks cancel/generation.
-    while ((ESP.getFreeHeap() < kMinFreeHeap || ESP.getMaxAllocHeap() < kMinMaxAllocHeap) &&
-           !cancel_.load(std::memory_order_acquire) && gen_.load(std::memory_order_acquire) == gen) {
-      vTaskDelay(pdMS_TO_TICKS(kHeapWaitMs));
+    // budget; the wait also re-checks cancel/generation. Bounded (5 s): a
+    // worker that never clears the floor parks and self-exits instead of
+    // latching active()/preventAutoSleep() forever (§4.B). Not marked failed:
+    // the spine was never attempted, and a later trigger can respawn.
+    bool heapParked = false;
+    if (ESP.getFreeHeap() < kMinFreeHeap || ESP.getMaxAllocHeap() < kMinMaxAllocHeap) {
+      parked_.store(true, std::memory_order_release);
+      const uint32_t heapWaitStartMs = millis();
+      while ((ESP.getFreeHeap() < kMinFreeHeap || ESP.getMaxAllocHeap() < kMinMaxAllocHeap) &&
+             !cancel_.load(std::memory_order_acquire) && gen_.load(std::memory_order_acquire) == gen) {
+        if (fibp::shouldParkWorkerAfterWait(millis() - heapWaitStartMs, kHeapFloorMaxWaitMs)) {
+          LOG_INF("PREF", "heap floor wait exceeded — worker parking (free=%u max=%u)",
+                  static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+          building_.store(fibp::kNoChapter, std::memory_order_release);
+          heapParked = true;
+          break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(kHeapWaitMs));
+      }
+      parked_.store(false, std::memory_order_release);
     }
+    if (heapParked) break;
     if (cancel_.load(std::memory_order_acquire) || gen_.load(std::memory_order_acquire) != gen) continue;
 
     if (!waitForParamsPublished(gen)) continue;
@@ -717,6 +734,8 @@ void FibpPrefetchWorker::run() {
     }
   }
 
+  building_.store(fibp::kNoChapter, std::memory_order_release);
+  parked_.store(false, std::memory_order_release);
   running_.store(false, std::memory_order_release);
   task_ = nullptr;
   if (exitedSem_ != nullptr) xSemaphoreGive(exitedSem_);
@@ -756,16 +775,22 @@ bool FibpPrefetchWorker::waitForParamsPublished(const uint32_t gen) {
   // gen_ lands before the params swap in notifyGeneration, so hold here until
   // paramGen_ (read under paramsMux_) reaches this pass's generation — a
   // stale snapshot built under the new generation would commit mismatched
-  // layout data.
+  // layout data. Bounded (500 ms): a missed publish must never spin at 1 ms
+  // forever (§4.B).
+  parked_.store(true, std::memory_order_release);
+  const uint32_t waitStartMs = millis();
+  bool published = false;
   for (;;) {
-    bool published = false;
     if (paramsMux_ != nullptr) xSemaphoreTake(paramsMux_, portMAX_DELAY);
     published = (paramGen_ == gen);
     if (paramsMux_ != nullptr) xSemaphoreGive(paramsMux_);
-    if (published) return true;
-    if (cancel_.load(std::memory_order_acquire) || gen_.load(std::memory_order_acquire) != gen) return false;
+    if (published) break;
+    if (cancel_.load(std::memory_order_acquire) || gen_.load(std::memory_order_acquire) != gen) break;
+    if (fibp::shouldParkWorkerAfterWait(millis() - waitStartMs, kParamsPublishMaxWaitMs)) break;
     vTaskDelay(pdMS_TO_TICKS(kPageDelayMs));
   }
+  parked_.store(false, std::memory_order_release);
+  return published;
 }
 
 ChapterRun FibpPrefetchWorker::buildSpine(const uint16_t spine, const uint32_t generation) {

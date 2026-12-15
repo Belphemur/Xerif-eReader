@@ -240,3 +240,25 @@ TEST(ReaderYieldsExtensionTest, TakesOverWhenOutOfBuiltPages) {
   // Empty prefix: nothing to show, the reader owns the build.
   EXPECT_FALSE(fibp::readerYieldsExtension(true, 0, 0));
 }
+
+// ── Bounded worker non-progress waits (2026-12-14 auto-sleep latch §4.B/§4.D) ─
+
+TEST(BoundedWaitTest, BelowMaxKeepsWaiting) {
+  // Heap-floor budget (kHeapFloorMaxWaitMs = 5000) and params-publish budget
+  // (kParamsPublishMaxWaitMs = 500): under the budget the worker keeps waiting.
+  EXPECT_FALSE(fibp::shouldParkWorkerAfterWait(0, 5000));
+  EXPECT_FALSE(fibp::shouldParkWorkerAfterWait(4999, 5000));
+  EXPECT_FALSE(fibp::shouldParkWorkerAfterWait(0, 500));
+  EXPECT_FALSE(fibp::shouldParkWorkerAfterWait(499, 500));
+}
+
+TEST(BoundedWaitTest, AtMaxParks) {
+  // Equal to the budget is already expiry (boundary inclusive).
+  EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(5000, 5000));
+  EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(500, 500));
+}
+
+TEST(BoundedWaitTest, OverMaxParks) {
+  EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(5001, 5000));
+  EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(501, 500));
+}
