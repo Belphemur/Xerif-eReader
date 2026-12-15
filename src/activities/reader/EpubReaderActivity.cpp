@@ -973,7 +973,8 @@ bool EpubReaderActivity::loadBook() {
     migrationUi.renderer = &renderer;
     migrationUi.popupRect = GUI.drawPopup(renderer, tr(STR_MIGRATING_POSITION));
     migrationUi.lastRefreshMs = static_cast<uint32_t>(millis());
-    // Hash phase: outline-only popup bar (0% fill) reads as work in progress.
+    // One migration phase: the key/probe are already done (<100 ms), so this
+    // 0% frame belongs to the rename/copy work below, not a hash indicator.
     GUI.fillPopupProgress(renderer, migrationUi.popupRect, 0);
   }
   // Rename path: bar at 0% before the single rename call, 100% after it. The
