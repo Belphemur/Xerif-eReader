@@ -191,6 +191,20 @@ In `FibpPrefetchWorker`:
   too; `ensureTask()` refuses respawns while it holds and only a successful
   publish clears it (the next successful generation change re-arms). It
   never retries the unpublished generation in place.
+  **Timeout verification + re-arm (review r5):** before latching
+  `publishStale_`, the timed-out wait re-takes `paramsMux_` once with a short
+  bounded take (20 ms) and re-checks `paramGen_ == gen`; the successful
+  publish path clears `publishStale_` under the same mutex, so an obsolete
+  timeout can never clobber a landed publish. A newer generation already
+  published or in flight (gen_ moved) supersedes the timeout instead of
+  latching stale: the pass is abandoned and the loop continues under the new
+  generation. The wait also sets
+  `timeoutExit_` before that verification. A successful publish that lands
+  while the task is still `running_` but committed to a timeout exit clears
+  the spawn dedup (`shouldRearmAfterPublish`), and `ensureTask()` refuses to
+  report "running" while `timeoutExit_` holds so a trigger during the exit
+  window is not deduped away; the exit tail clears `timeoutExit_` after
+  `running_` drops.
 - `active()` keeps meaning "task alive" (used by cancel/join); the reader's
   `preventAutoSleep()` no longer depends on it for the clock (4.A), so no
   semantic change to the join logic is needed.
@@ -218,7 +232,13 @@ report "working" when no progress is possible:
   every file user stopped. A join timeout DEFERS the sleep action (deadline
   stays expired, ownership kept) and the loop retries; both workers' `cancel()`
   is retry-safe (`exitJoined_` skips a consumed exit-token take and re-checks
-  only the reap).
+  only the reap). **Deferred cancellation recovery (review r5):** if the user
+  resumes reading before the retry completes, the reader's idle loop finishes
+  the cancellation once the old task has stopped (`!active()` then the
+  retrying `cancel()` join/reap) and re-arms the worker — `updateFibpWorker()`
+  for the prefetch worker, `reserve()` + `begin()` for image predecode — so a
+  timed-out sleep attempt never leaves either worker disabled for the rest of
+  the session. Cancellation is never cleared while the old task can still run.
 
 ### 4.D — Pure, testable decision helpers
 
@@ -287,3 +307,6 @@ python3 scripts/build_design_index.py && python3 scripts/build_design_index.py -
 | 2026-12-14 (review r4) | The heap-park self-exit yields the task, not the 32 KB session-persistent stack; the design-labelled "release the stack — R1" claim is dropped. | Review finding: the exit path left the stack reserved until `cancel()`. That is the #279 fragmentation fix's deliberate invariant (one-shot DRAM reserve kept across self-exits; a spawn-time re-reserve failed under fragmentation in the 2nd soak). Reconciled the record with the existing trade-off instead of claiming memory recovery. |
 | 2026-12-14 (review r4) | Heap-parked exit re-arms `lastPrefetchFiredSpine_` and gates respawns on task exit + heap-floor recovery; a params-publish timeout abandons the pass and latches `publishStale_` until a successful publish. | Review findings: the parked exit could permanently drop an accepted chapter trigger; a deferred report must not spawn/park churn while memory stays low; a timed-out publish must not be retried immediately by both run-loop callers forever. |
 | 2026-12-14 (review r4) | The reader's `autoSleepAllowed()` cancels and joins the prefetch and image-predecode workers before allowing the sleep action; join timeout defers and is retried (workers' `cancel()` retry-safe). | Review finding: `enterDeepSleep(true)` reached `SDCardManager::shutdown()` while a worker leaked on a join timeout could still read the card, violating the SDK's "call only after all file users stopped" contract. |
+| 2026-12-14 (review r5) | A params-publish timeout re-takes `paramsMux_` (20 ms bounded) and re-checks `paramGen_ == gen` before latching `publishStale_`; the successful publish clears the latch under the same mutex, and a newer generation supersedes the timeout (pass abandoned). | Review finding: the unconditional timeout latch could clobber a publication that landed between the last failed check and the store, including a newer generation's publish, leaving `ensureTask()` refusing respawns after a successful publish. |
+| 2026-12-14 (review r5) | A successful publish while a worker is committed to a timeout exit clears the dedup and `ensureTask()` does not report "running" during that exit window; `timeoutExit_` is cleared after the task's `running_` drops. | Review finding: a publish landing while the timed-out task still reported `running_=true` skipped the re-arm, and the task then exited without clearing the chapter dedup, suppressing same-chapter prefetch until another recovery event. |
+| 2026-12-14 (review r5) | The reader's idle loop completes a deferred auto-sleep cancellation once the old task has stopped and re-arms cancelled workers (`updateFibpWorker()` / image `reserve()` + `begin()`). | Review finding: if the user resumed reading after a join timeout, new input reset the idle clock so the timeout gate never retried, leaving the cancelled prefetch/image workers permanently disabled for the session. |
