@@ -147,6 +147,7 @@ HalFile HalFile::openNextFile() {
     auto it = storage->files.find(*best);
     child.data = &it->second;
     child.path = &it->first;
+    child.storage = storage;
     child.everOpened = true;
   } else {
     child.dir = true;

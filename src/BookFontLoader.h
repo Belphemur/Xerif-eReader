@@ -299,6 +299,25 @@ class BookFontLoader {
   static void scanFontsForTest(const char* rootPath, FamilyInfo* families, uint8_t& familyCount) {
     scanFonts(rootPath, families, familyCount);
   }
+  // Font-manifest registry seams: the metadata fingerprint walk and the store
+  // codec/IO run against the same stub storage the production path uses.
+  static bool computeFontTreeFingerprintForTest(uint32_t& outFingerprint) {
+    return computeFontTreeFingerprint(outFingerprint);
+  }
+  bool saveManifestRegistryForTest(uint32_t treeFingerprint) {
+    return saveManifestRegistry(families_.data(), familyCount_, treeFingerprint);
+  }
+  bool loadManifestRegistryForTest(uint32_t treeFingerprint) {
+    uint8_t count = 0;
+    if (!loadManifestRegistry(families_.data(), count, treeFingerprint)) return false;
+    familyCount_ = count;
+    return true;
+  }
+  void clearManifestForTest() {
+    familyCount_ = 0;
+    families_ = {};
+  }
+  const FamilyInfo* familyForTest(uint8_t idx) const { return idx < familyCount_ ? &families_[idx] : nullptr; }
 #if defined(CROSSPOINT_FONT_BACKEND_FT) && CROSSPOINT_FONT_BACKEND_FT
   // Drives refineStyles against the stub storage (FT backend only — the
   // metadata pass needs FtFont::inspectStream; the stb backend keeps the
@@ -516,7 +535,14 @@ class BookFontLoader {
   // Two-level family walk (design §14.4): one subfolder per family under
   // `rootPath`, hidden root scanned first so it wins on name collisions.
   // Appends into the caller's manifest (capped at kMaxDiscoveredFamilies).
-  static void scanFonts(const char* rootPath, FamilyInfo* families, uint8_t& familyCount);
+  // Returns false only when the walk could not run (scratch OOM); a missing
+  // root is a completed walk with nothing found.
+  static bool scanFonts(const char* rootPath, FamilyInfo* families, uint8_t& familyCount);
+  // Persistent manifest registry (design 2026-12-15-wake-resume-opt2 §5 B1a):
+  // metadata-only font-tree fingerprint, plus the atomic store load/save.
+  static bool computeFontTreeFingerprint(uint32_t& outFingerprint);
+  static bool saveManifestRegistry(const FamilyInfo* families, uint8_t familyCount, uint32_t treeFingerprint);
+  static bool loadManifestRegistry(FamilyInfo* families, uint8_t& familyCount, uint32_t treeFingerprint);
 #if defined(CROSSPOINT_FONT_BACKEND_FT) && CROSSPOINT_FONT_BACKEND_FT
   // Face-metadata style resolution (design §14.4.1, ported from upstream
   // #3646): reads each face's real OS/2 weight + italic flag via
