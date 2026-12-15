@@ -697,6 +697,15 @@ void FibpPrefetchWorker::run() {
     // downstream gate (cancel/gen, resume priority, skip rules, claim, heap,
     // publish-wait, yield) stays exactly as it is for a planned spine.
     if (r == ChapterRun::Completed && fibp::shouldChainPrefetch(lastPages_, chainDepth_)) {
+      // A chapter entry landing during the build invalidates the chain window:
+      // replan from the new position (replan resets the depth) instead of
+      // feeding the old chapter's successor into a stale queue.
+      const uint16_t notified = notifiedSpine_.load(std::memory_order_acquire);
+      if (notified != lastNotifiedSeen) {
+        queue_.clear();
+        lastNotifiedSeen = replan(gen);
+        continue;
+      }
       const uint16_t next = static_cast<uint16_t>((static_cast<uint32_t>(spine) + 1) % spineCount_);
       queue_.resize(1);
       queue_[0] = next;
