@@ -329,6 +329,32 @@ TEST_F(ProgressMigrationTest, RenamePathMovesWholeTreeAndConsumesLegacyDir) {
   EXPECT_FALSE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
 }
 
+TEST_F(ProgressMigrationTest, RenamePathVerifiesMovedRecordWithoutRewritingIt) {
+  const std::string legacyRecord = encodedRecord(true, false, 3, 7, 40, 1234, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.openWriteCalls = 0;
+  Storage.replaceFileCalls = 0;
+
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+
+  // The moved progress.bin is the record itself: no temp write, no replace.
+  EXPECT_EQ(Storage.openWriteCalls, 0);
+  EXPECT_EQ(Storage.replaceFileCalls, 0);
+  EXPECT_EQ(Storage.files.at(kNewDir + "/progress.bin"), legacyRecord);
+  EXPECT_EQ(Storage.files.count(kNewDir + "/progress.bin.tmp"), 0u);
+
+  // Restore reads the original bytes back from disk, still without writing.
+  uint16_t spine = 0, page = 0, count = 0;
+  uint32_t offset = 0;
+  ASSERT_TRUE(progressManager.openBook(kNewDir.c_str(), spine, page, count, offset));
+  EXPECT_EQ(spine, 3u);
+  EXPECT_EQ(page, 7u);
+  EXPECT_EQ(count, 40u);
+  EXPECT_EQ(offset, 1234u);
+  EXPECT_EQ(Storage.openWriteCalls, 0);
+  EXPECT_EQ(Storage.replaceFileCalls, 0);
+}
+
 TEST_F(ProgressMigrationTest, SixteenByteGenerationShapeSurvivesVerbatim) {
   const std::string legacyRecord = encodedRecord(/*hasOffset=*/false, /*hasGeneration=*/true, 2, 9, 30, 0, 4321, 77);
   seedLegacyDir(legacyRecord);

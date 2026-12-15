@@ -540,17 +540,34 @@ bool ProgressManager::migrateLegacyEpubCache(const char* bookPath, const char* c
   }
 
   xSemaphoreTake(diskMutex_, portMAX_DELAY);
-  bool published = ProgressFile::writeAtomic(plan.newPath, plan.bytes, plan.size);
-  if (published) {
+  bool published = false;
+  if (renamed) {
+    // The rename moved the already-decoded progress.bin into place. Keep it:
+    // ProgressFile::writeAtomic is a tmp write + remove/rename, and the legacy
+    // dir is gone after the rename, so a power loss in that window would
+    // strand the position. Verify the moved bytes in place instead.
     uint8_t verify[progress_record::kSizeGeneration] = {};
     published =
         readExactBytes(MUTEX_TAG, plan.newRecord, verify, plan.size) && memcmp(verify, plan.bytes, plan.size) == 0;
     if (!published) {
-      LOG_ERR(MUTEX_TAG, "Migrated progress failed verification: %s", plan.newRecord.c_str());
-      // Copy path: allow a clean retry on the next open. Rename path: the
-      // moved record IS the legacy dir's data, so keep it rather than leaving
-      // neither a record nor a legacy source.
-      if (!renamed) Storage.remove(plan.newRecord.c_str());
+      LOG_ERR(MUTEX_TAG, "Moved legacy progress failed verification: %s", plan.newRecord.c_str());
+    } else {
+      // A leftover staging file from an interrupted earlier save moved with
+      // the directory; the canonical record is already live, so drop it.
+      Storage.remove((plan.newPath + "/progress.bin.tmp").c_str());
+    }
+  } else {
+    published = ProgressFile::writeAtomic(plan.newPath, plan.bytes, plan.size);
+    if (published) {
+      uint8_t verify[progress_record::kSizeGeneration] = {};
+      published =
+          readExactBytes(MUTEX_TAG, plan.newRecord, verify, plan.size) && memcmp(verify, plan.bytes, plan.size) == 0;
+      if (!published) {
+        LOG_ERR(MUTEX_TAG, "Migrated progress failed verification: %s", plan.newRecord.c_str());
+        // Copy path: allow a clean retry on the next open (the legacy dir is
+        // intact and still holds the source record).
+        Storage.remove(plan.newRecord.c_str());
+      }
     }
   }
   xSemaphoreGive(diskMutex_);

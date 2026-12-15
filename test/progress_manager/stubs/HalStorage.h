@@ -36,6 +36,7 @@ class HalStorage {
   }
   bool openFileForWrite(const char* moduleName, const char* path, HalFile& file) {
     (void)moduleName;
+    ++openWriteCalls;
     // Test control: transient write failure (final file stays untouched).
     if (failWriteCount > 0) {
       --failWriteCount;
@@ -122,6 +123,7 @@ class HalStorage {
   // the destination must not exist). Refuses when the temp is missing — the
   // destination must never be touched without a replacement.
   bool replaceFile(const char* tmpPath, const char* path) {
+    ++replaceFileCalls;
     if (tmpPath == nullptr || path == nullptr) return false;
     if (!exists(tmpPath)) return false;
     if (!exists(path) || remove(path)) return rename(tmpPath, path);
@@ -147,6 +149,9 @@ class HalStorage {
   int failReplaceCount = 0;
   // Directory-rename failure counter (rename-first migration fallback tests).
   int failRenameCount = 0;
+  // Operation counters for migration write-avoidance assertions.
+  int openWriteCalls = 0;
+  int replaceFileCalls = 0;
 
  private:
   HalStorage() = default;
