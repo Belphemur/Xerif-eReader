@@ -62,8 +62,7 @@ TEST(ImageFormatSniffTest, ShortBuffersNeverReadPastTheirLength) {
   const std::array<uint8_t, 2> two{0xFF, 0xD8};
   const std::array<uint8_t, 7> pngShort{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A};
   const std::array<uint8_t, 5> gifShort{'G', 'I', 'F', '8', '9'};
-  const std::array<uint8_t, 11> webpShort{'R', 'I', 'F', 'F', 0x24, 0x00,
-                                          0x00, 0x00, 'W',  'E',  'B'};
+  const std::array<uint8_t, 11> webpShort{'R', 'I', 'F', 'F', 0x24, 0x00, 0x00, 0x00, 'W', 'E', 'B'};
   EXPECT_EQ(sniffImageFormat(one.data(), one.size()), ImageFormat::Unknown);
   EXPECT_EQ(sniffImageFormat(two.data(), two.size()), ImageFormat::Unknown);
   EXPECT_EQ(sniffImageFormat(pngShort.data(), pngShort.size()), ImageFormat::Unknown);
