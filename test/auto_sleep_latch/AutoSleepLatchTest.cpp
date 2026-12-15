@@ -21,7 +21,7 @@ TEST(InactivityClockTest, UserInputResets) {
 // with all activity inputs false the clock must NOT reset.
 TEST(InactivityClockTest, PreventAutoSleepAloneDoesNotReset) {
   EXPECT_FALSE(inactivity::shouldResetInactivity(/*userInput=*/false, /*debugWifiConnecting=*/false,
-                                                  /*debugWebServerRunning=*/false));
+                                                 /*debugWebServerRunning=*/false));
 }
 
 TEST(InactivityClockTest, DebugWifiResets) {
@@ -32,6 +32,4 @@ TEST(InactivityClockTest, DebugWebServerResets) {
   EXPECT_TRUE(inactivity::shouldResetInactivity(false, false, /*debugWebServerRunning=*/true));
 }
 
-TEST(InactivityClockTest, NothingDoesNotReset) {
-  EXPECT_FALSE(inactivity::shouldResetInactivity(false, false, false));
-}
+TEST(InactivityClockTest, NothingDoesNotReset) { EXPECT_FALSE(inactivity::shouldResetInactivity(false, false, false)); }
