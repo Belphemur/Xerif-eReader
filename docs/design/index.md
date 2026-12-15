@@ -5,7 +5,7 @@ folder — **do not hand-edit**; edit the record, then run
 `python3 scripts/build_design_index.py`. The repo-root `AGENTS.md` links
 here and is not updated per record.
 
-**66 top-level records.** One file per decision
+**67 top-level records.** One file per decision
 (`YYYY-MM-DD-topic.md`); the date+slug is the identity — never renumber
 or reuse one. A superseding decision is a NEW record that flips the old
 one's Status to superseded; accepted records are never rewritten in
@@ -63,6 +63,7 @@ way it is.
 | [2026-12-02-memory-routing-bounded-containers.md](2026-12-02-memory-routing-bounded-containers.md) | Memory routing — one allocation funnel, bounded containers (analysis-driven) | 2026-12-02 |
 | [2026-12-11-justify-stretch-floor-cap.md](2026-12-11-justify-stretch-floor-cap.md) | Justify stretch: gap floor + stretch cap (sparse-line spacing fix) | 2026-12-11 |
 | [2026-12-11-progress-continuity.md](2026-12-11-progress-continuity.md) | Progress continuity across cache-key change + chapter-boundary paging | 2026-12-11 |
+| [2026-12-14-jpeg-file-handle-contract.md](2026-12-14-jpeg-file-handle-contract.md) | JPEG file callback handle contract — one typed seam for JPEGDEC's fHandle | 2026-12-14 |
 
 ## Draft / pending
 

@@ -4,6 +4,7 @@
 #include "HalFile.h"
 #include "HalStorage.h"
 
+int HalFile::liveHandleCount = 0;
 bool HalFile::testFailClose = false;
 bool HalFile::testFailWrite = false;
 bool HalFile::testFailSync = false;

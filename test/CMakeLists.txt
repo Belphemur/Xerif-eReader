@@ -161,6 +161,7 @@ add_subdirectory(image_cache_replay)
 
 add_subdirectory(bmp_to_bmp)
 add_subdirectory(png_to_bmp)
+add_subdirectory(jpeg_file_callbacks)
 
 add_subdirectory(sd_card_font)
 add_subdirectory(psram_image_staging)

@@ -9,6 +9,15 @@ class HalStorage;
 
 class HalFile {
  public:
+  // Test-only lifetime accounting: one open HalFile per successfully opened
+  // handle. Destruction releases its count (matching the real ~HalFile,
+  // which closes the underlying SdFile).
+  static int liveHandleCount;
+
+  HalFile() = default;
+  ~HalFile() {
+    if (open_) --liveHandleCount;
+  }
   // Wired by HalStorage::openFileFor{Read,Write} to the fake map entry.
   std::string* data = nullptr;
   size_t cursor = 0;
@@ -30,6 +39,8 @@ class HalFile {
   bool isOpen() const { return open_; }
   // Used by the HalStorage stub after a successful open.
   void markOpen(bool o) {
+    if (o && !open_) ++liveHandleCount;
+    if (!o && open_) --liveHandleCount;
     open_ = o;
     cursor = 0;
   }
@@ -101,6 +112,7 @@ class HalFile {
     if (!open_) return false;
     if (testFailClose) return false;  // injection point: close stays open
     open_ = false;
+    --liveHandleCount;
     return true;
   }
 

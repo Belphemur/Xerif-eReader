@@ -43,7 +43,8 @@ set(image_test_includes
 # Link the disabled converters alongside the enabled ones without changing firmware APIs.
 add_library(image_scalar_converters STATIC ScalarImageDecoders.cpp
   ${converters}/PngToFramebufferConverter.cpp
-  ${converters}/JpegToFramebufferConverter.cpp)
+  ${converters}/JpegToFramebufferConverter.cpp
+  ${converters}/JpegFileSource.cpp)
 target_include_directories(image_scalar_converters PRIVATE ${image_test_includes})
 target_compile_definitions(image_scalar_converters PRIVATE CROSSPOINT_ACCELERATED_IMAGES=0
   PngToFramebufferConverter=ScalarPngToFramebufferConverter
@@ -56,6 +57,7 @@ add_executable(ImageCacheReplayTest ImageCacheReplayTest.cpp ImageScalingTest.cp
   ${converters}/ImageToFramebufferDecoder.cpp
   ${converters}/PngToFramebufferConverter.cpp
   ${converters}/JpegToFramebufferConverter.cpp
+  ${converters}/JpegFileSource.cpp
   ${converters}/GifToFramebufferConverter.cpp
   ${converters}/PortraitImageRows.cpp
   ${converters}/PortraitImageWriter.cpp
