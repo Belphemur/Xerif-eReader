@@ -92,6 +92,13 @@ void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, b
   displayBuffer(FAST_REFRESH, turnOffScreen);
 }
 
+bool HalDisplay::displayWindowLimitsScan() const {
+  // Mirrors displayWindow(): only the non-X3 UC8279 X4 driver narrows the
+  // gate scan. UC8179 (X4 Pro/Classic) and A4 keep whole-panel scans, and
+  // every other controller falls back to displayBuffer().
+  return getController() == Controller::UC8279 && !gpio.deviceIsX3();
+}
+
 void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
   if (gpio.deviceIsX3() && mode == RefreshMode::HALF_REFRESH) {
     einkDisplay.requestResync(1);

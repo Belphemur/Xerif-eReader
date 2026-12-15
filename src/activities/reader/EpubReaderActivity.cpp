@@ -142,6 +142,7 @@ struct MigrationPopupProgress {
   Rect popupRect{};
   uint32_t lastRefreshMs = 0;
   int lastPercent = 0;
+  bool boundedRefresh = false;
 };
 
 void onMigrationCopyProgress(void* ctx, const size_t bytesDone, const size_t bytesTotal) {
@@ -150,12 +151,15 @@ void onMigrationCopyProgress(void* ctx, const size_t bytesDone, const size_t byt
   // to migrateLegacyEpubCache() returning true after the record is committed
   // and verified, so a staged-but-unpublished last chunk can never look done.
   if (bytesTotal == 0 || bytesDone >= bytesTotal) return;
+  // Whole-panel drivers repaint the panel for every bar update. There, skip
+  // the intermediate chunks entirely: the initial 0% frame and the verified
+  // completion frame already tell the honest story.
+  if (!ui->boundedRefresh) return;
   const int percent = static_cast<int>((static_cast<uint64_t>(bytesDone) * 100ULL) / bytesTotal);
   if (percent <= ui->lastPercent) return;  // dedupe equal percentages
   const uint32_t now = static_cast<uint32_t>(millis());
-  // fillPopupProgress() refreshes only the popup bar's dirty rect
-  // (displayWindow), so no full-screen refresh per step; still throttle the
-  // chunk callbacks to one visible update per interval.
+  // Bounded-window drivers refresh only the bar's dirty rect; still throttle
+  // the chunk callbacks to one visible update per interval.
   if (now - ui->lastRefreshMs < kMigrationProgressRefreshMs) return;
   ui->lastRefreshMs = now;
   ui->lastPercent = percent;
@@ -978,6 +982,7 @@ bool EpubReaderActivity::loadBook() {
     migrationUi.renderer = &renderer;
     migrationUi.popupRect = GUI.drawPopup(renderer, tr(STR_MIGRATING_POSITION));
     migrationUi.lastRefreshMs = static_cast<uint32_t>(millis());
+    migrationUi.boundedRefresh = display.displayWindowLimitsScan();
     // One migration phase: the key/probe are already done (<100 ms), so this
     // 0% frame belongs to the rename/copy work below, not a hash indicator.
     GUI.fillPopupProgress(renderer, migrationUi.popupRect, 0);
