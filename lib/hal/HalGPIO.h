@@ -143,25 +143,24 @@ class HalGPIO {
   // its held state on the poll task and its later release edge is queued
   // normally. No-op on sync builds (no queue exists).
   void discardQueuedButtonEdges();
-  // GT911 Sleep-mode control (docs/design/2026-09-24-gt911-idle-sleep.md §3
-  // Tier B). setTouchSleep(true) parks the controller (no scanning, ~70–120 µA
-  // vs 8 mA active); wakeTouch() wakes it and returns only once the controller
-  // ACKs again. While parked the capacitive home key is unreachable and touch
-  // polling no-ops; physical side buttons are unaffected. No-op on boards
-  // without a GT911 (gt911Addr == 0). Call sites gate on
-  // SETTINGS.touchIdleSleep. Both may block up to ~250 ms — call only from
-  // contexts that may stall (idle window, activity entry).
+  // GT911 Sleep-mode control. setTouchSleep(true) parks the controller (no
+  // scanning, ~70–120 µA vs 8 mA active); wakeTouch() wakes it and returns
+  // only once the controller ACKs again. While parked the capacitive home key
+  // is unreachable and touch polling no-ops; physical side buttons are
+  // unaffected. No-op on boards without a GT911 (gt911Addr == 0). Both may
+  // block up to ~250 ms — call only from contexts that may stall. The app no
+  // longer parks the touchscreen while awake (design
+  // 2026-12-15-disable-gt911-idle-touch-park.md); deep sleep still uses it.
   bool setTouchSleep(bool asleep);
   bool wakeTouch();
-  // GT911 Gesture-mode park (docs/design/2026-11-16-gt911-gesture-touch-wake.md
-  // §2.1): parks the controller so a screen touch pulses INT and the parked
-  // edge ISR latches a wake edge (wasTouchWakeEdgePending) that the idle trunk
-  // drains into the unchanged wake handshake. Same blocking/threading
-  // contract as setTouchSleep(true). Falls back to the Sleep-mode park once
-  // the SDK latched gesture unsupported (no diode-to-INT circuit).
+  // GT911 Gesture-mode park: parks the controller so a screen touch pulses INT
+  // and the parked edge ISR latches a wake edge (wasTouchWakeEdgePending).
+  // Same blocking/threading contract as setTouchSleep(true). Falls back to the
+  // Sleep-mode park once the SDK latched gesture unsupported (no diode-to-INT
+  // circuit).
   bool setTouchSleepGesture();
-  // Parked-touch wake edge: latched by the GT911 INT ISR while gesture-parked;
-  // the trunk drains it. No-op accessors on boards without a GT911.
+  // Parked-touch wake edge: latched by the GT911 INT ISR while gesture-parked.
+  // No-op accessors on boards without a GT911.
   bool wasTouchWakeEdgePending() const;
   void clearTouchWakeEdge();
   // True while the GT911 is parked in Sleep mode.

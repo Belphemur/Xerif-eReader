@@ -1749,20 +1749,6 @@ static void showResumeRefusal(GfxRenderer& renderer, MappedInputManager& mappedI
   }
 }
 
-// True when the board can wake the parked GT911 through something other than
-// the touch panel itself: any configured physical button GPIO or ADC ladder
-// (edges + held-contact paths stay live while the controller sleeps). The
-// IMU does NOT qualify: HalTiltSensor::update() early-returns outside the
-// reader, so tilt activity cannot reset the idle timer (let alone wake)
-// while the device idles on Home. Boards with no button/ladder pins —
-// touch-only profiles like M5PaperS3 — must never park or their only input
-// dies until a power cycle (kody/coderabbit PR #171).
-static bool hasTouchIndependentWakeSource() {
-  const BoardConfig::InputPins& in = BoardConfig::ACTIVE.input;
-  return in.up >= 0 || in.down >= 0 || in.power >= 0 || in.back >= 0 || in.confirm >= 0 || in.left >= 0 ||
-         in.right >= 0 || in.adcLadderPin >= 0;
-}
-
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
 static bool parseSerialNumber(const char* start, const char* end, long& value) {
   char* next;
@@ -2035,13 +2021,6 @@ void loop() {
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
-  // Shared by BOTH wake paths below (the mapped edge here, the held contact
-  // just after it) so one contact cannot bypass the rate limit.
-  static unsigned long lastTouchWakeAttempt = 0;
-  // Contact seen by the idle trunk's 50 ms slice on the PREVIOUS iteration.
-  // Consumed here, one iteration later, so the wake can never block ahead of
-  // the update() that samples the button edge.
-  static bool sliceSawContact = false;
   // Snapshot masks (soak-fix7): gpio.wasAny* reports only edges NOT yet
   // consumed by the manager's snapshot — after update() that's always
   // nothing, and the inactivity timer would never reset on buttons.
@@ -2062,68 +2041,6 @@ void loop() {
   }
   if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting || debugWebServerRunning) {
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
-    // GT911 idle sleep (design 2026-09-24-gt911-idle-sleep.md §3 Tier B): the
-    // controller is parked after GT911_IDLE_SLEEP_MS of silence; any activity
-    // wakes it. Blocks until the controller ACKs again (≤ ~230 ms once).
-    // isTouchAsleep() is the SDK's authoritative state — it also covers a
-    // failed earlier wake attempt, which retries on the next activity edge
-    // instead of leaving the chip parked forever. No-op on boards without a
-    // GT911 (SDK returns immediately).
-    // A FAILED wake keeps retrying here whenever preventAutoSleep() keeps this
-    // branch hot (kody PR #171: rate-limit, 1 s) — each attempt blocks ~200 ms
-    // on the poll-task handshake, so per-iteration retries collapse the loop.
-    if (gpio.isTouchAsleep() && millis() - lastTouchWakeAttempt >= HalPowerManager::GT911_WAKE_RETRY_MS) {
-      lastTouchWakeAttempt = millis();
-      gpio.setTouchSleep(false);
-    }
-  }
-
-  // A contact that broke the idle slice but produced no mapped edge — a button
-  // already held when the park fired, or a stuck one — never enters the branch
-  // above, so a parked controller would stay parked and every screen touch
-  // would stay dead until release-and-press (kody PR #171 rounds 4-5).
-  //
-  // Deliberately AFTER update() and NOT in the idle trunk: waking from the
-  // trunk blocks ~260 ms of handshake BEFORE update() samples the edge, which
-  // drops any tap shorter than that — the round-1 regression. By now a fresh
-  // press is already committed and owns its own wake above; only a contact
-  // that produced nothing reaches this.
-  //
-  // lastActivityTime is intentionally NOT reset: a permanently stuck contact
-  // would otherwise postpone the auto-sleep timeout forever. The inactivity
-  // timer belongs to the mapped-edge path only (kody PR #171 round 5). The
-  // contact therefore cannot re-park the controller either — the park side
-  // refuses to run under a live contact.
-  const bool heldContactPending = sliceSawContact;
-  sliceSawContact = false;
-  if (heldContactPending && !anyMappedEdge && gpio.isTouchAsleep() &&
-      millis() - lastTouchWakeAttempt >= HalPowerManager::GT911_WAKE_RETRY_MS) {
-    lastTouchWakeAttempt = millis();
-    gpio.setTouchSleep(false);
-  }
-
-  // GT911 gesture-park touch wake (design 2026-11-16-gt911-gesture-touch-wake.md
-  // §2.2): while the controller is parked in Gesture mode, a screen touch
-  // pulses INT and the ISR latches a wake edge. The trunk drains the latch and
-  // runs the UNCHANGED wake handshake (exitGt911Sleep semantics via
-  // setTouchSleep(false)), sharing the two wake paths above's 1 s rate limit.
-  // The rate-limit gate runs BEFORE the latch is cleared: an edge arriving
-  // inside the retry window (the previous handshake failed) stays latched and
-  // drains the moment the window opens — clearing first would discard that
-  // quick retry touch until the user gestures yet again. pollGt911() never
-  // drains the latch (it early-returns while parked), so a wake attempt
-  // happens once per drained latch, and the SDK's fallback latches "gesture
-  // unsupported" after 3 consecutive failures and re-parks in Sleep mode, so
-  // a stuck INT line cannot turn this into a wake-thrash loop. Like the
-  // mapped-edge branch: a touch is user activity, so the inactivity clock and
-  // the CPU clock both restore.
-  if (gpio.isTouchAsleep() && gpio.wasTouchWakeEdgePending() &&
-      millis() - lastTouchWakeAttempt >= HalPowerManager::GT911_WAKE_RETRY_MS) {
-    gpio.clearTouchWakeEdge();
-    lastTouchWakeAttempt = millis();
-    lastActivityTime = millis();
-    powerManager.setPowerSaving(false);
-    gpio.setTouchSleep(false);
   }
 
   // Let wake continue as soon as its hold has been verified. The release can
@@ -2372,84 +2289,26 @@ void loop() {
       // first: never POF mid-refresh; between the check and the call no
       // refresh can start — every paint runs on this loop task (the FIBP
       // worker builds layouts, it never paints). Not USB-gated: USB power
-      // is the owner's bench condition (see the park's
-      // XERIF_BENCH_TOUCH_PARK escape for the GT911 equivalent).
+      // is the owner's bench condition.
       if (!display.refreshBusy() && millis() - lastActivityTime >= HalPowerManager::EPD_IDLE_POF_MS) {
         display.powerOffScreen();
       }
-      // GT911 idle sleep rides this same idle trunk (DRY: one idle clock, no
-      // third timer). Design §3 Tier B entry window ≈3–5 min; skip while USB
-      // is attached (serial-monitor sessions must not fight sleep in the log),
-      // when the user disabled the feature (SETTINGS.touchIdleSleep), and on
-      // boards with no touch-independent wake source — parking those would
-      // leave their only input unreachable until a power cycle.
-      // BENCH ESCAPE (XERIF_BENCH_TOUCH_PARK): the USB gate makes the park
-      // unobservable over serial — the owner's only verification path is the
-      // serial monitor on USB power. Define the flag in a gitignored
-      // platformio.local.ini to bypass JUST the USB gate on bench builds:
-      //   [env:x4pro]
-      //   build_flags = -DXERIF_BENCH_TOUCH_PARK=1
-      // then `pio run -e x4pro -t upload`. Battery behaviour is unchanged.
-#ifndef XERIF_BENCH_TOUCH_PARK
-#define XERIF_BENCH_TOUCH_PARK 0
-#endif
-      const bool usbGate = !gpio.isUsbConnected() || XERIF_BENCH_TOUCH_PARK;
-      // Gesture wake (SETTINGS.touchIdleSleepGesture) implies parking even
-      // when touchIdleSleep is off — no dead combination: with the setting on
-      // the controller parks in Gesture mode (touch-triggered wake), otherwise
-      // in Sleep mode. The hasTouchIndependentWakeSource() gate stays: if the
-      // module lacks the diode-to-INT circuit the SDK falls back to Sleep-mode
-      // parking, where touch is dead again — a board with no buttons must not
-      // park at all. Parked state comes straight from the SDK (isTouchAsleep),
-      // so a failed entry is retried after the backoff window instead of
-      // latched awake until the next activity edge.
-      static unsigned long lastParkAttempt = 0;
-      const bool gesturePark = SETTINGS.touchIdleSleepGesture != 0;
-      // Park and wake must agree on a hint-only keep-awake state: while an
-      // activity holds preventAutoSleep() the wake branch at the top of the
-      // loop wakes a parked controller on that same hint without user input,
-      // so parking it would park/wake-thrash every retry interval. Never park
-      // under a live contact either: the held-contact wake above does not
-      // reset the inactivity timer. Mirrors the SDK's own refusal to park with
-      // a live contact (InputManager::enterGt911Sleep,
-      // touchPressed/touchHomeKeyDown).
-      const inactivity::TouchParkConditions parkConditions{
-          .parkingEnabled = SETTINGS.touchIdleSleep || gesturePark,
-          .wakeSourcePresent = hasTouchIndependentWakeSource(),
-          .alreadyAsleep = gpio.isTouchAsleep(),
-          .usbGate = usbGate,
-          .buttonHeld = gpio.anyPhysicalButtonHeld(),
-          .keepAwakeHint = activityManager.preventAutoSleep(),
-          .idleThresholdMet = millis() - lastActivityTime >= HalPowerManager::GT911_IDLE_SLEEP_MS,
-          .retryWindowOpen = millis() - lastParkAttempt >= HalPowerManager::GT911_PARK_RETRY_MS,
-      };
-      if (inactivity::shouldParkTouch(parkConditions)) {
-        lastParkAttempt = millis();
-        if (gesturePark) {
-          gpio.setTouchSleepGesture();
-        } else {
-          gpio.setTouchSleep(true);
-        }
-      }
       // Sleep in short slices and wake the poll as soon as a button contact closes.
       // or a touch controller report (upstream #4773); consumeTouchEdge() is a
-      // no-op on Xerif builds, where the SDK gesture-park ISR owns the INT pin.
-      // InputManager commits a press only when two consecutive polls agree, so a
-      // press shorter than one 50 ms sleep could land in a single sample and be lost.
+      // no-op on Xerif builds. InputManager commits a press only when two
+      // consecutive polls agree, so a press shorter than one 50 ms sleep could
+      // land in a single sample and be lost.
       const unsigned long idleStart = millis();
       while (millis() - idleStart < 50) {
         delay(10);
         if (gpio.anyPhysicalButtonHeld() || gpio.consumeTouchEdge()) {
-          // Button contact during the slice: record it and break out so the
-          // trigger press is committed by the normal update() path at the TOP
-          // of the next iteration (kody PR #171 round 2), not blocked behind
-          // the ~200 ms wake handshake. The wake is the post-update check
-          // there; nothing blocks in the trunk itself.
+          // Button contact during the slice: break out so the trigger press is
+          // committed by the normal update() path at the TOP of the next
+          // iteration, not blocked behind the rest of the slice.
           // is the fresh hardware read (ADC ladder + power pin) so sync builds
           // (no poll task) still see a live sample every slice, but it does not
           // see digital-only nav-key banks that some variants expose via the
           // debounce latch — anyPhysicalButtonHeld() ORs both.
-          sliceSawContact = true;
           break;
           // consumeTouchEdge() is upstream #4773's latch probe (false on Xerif builds).
         }
