@@ -404,3 +404,7 @@ Qodo/Kody/CodeRabbit review findings and their resolutions:
     6/10-byte `progress.bin` records still do not import their
     `visibleTextOffset` as a chapter char offset (it is a legacy-path
     offset, not chapter character space) — they restore by page hint only.
+13. **Legacy-cache migration lockstep (2026-12-12).** Since 2026-12-12 the
+    eligible-cache migration is a directory rename (copy fallback on
+    conflict), shown behind a hash + rename popup
+    (`docs/design/2026-12-12-progress-rename-migration.md`).
