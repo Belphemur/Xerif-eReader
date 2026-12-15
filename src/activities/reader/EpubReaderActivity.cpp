@@ -141,19 +141,24 @@ struct MigrationPopupProgress {
   GfxRenderer* renderer = nullptr;
   Rect popupRect{};
   uint32_t lastRefreshMs = 0;
-  bool copyPathSeen = false;
+  int lastPercent = 0;
 };
 
 void onMigrationCopyProgress(void* ctx, const size_t bytesDone, const size_t bytesTotal) {
   auto* ui = static_cast<MigrationPopupProgress*>(ctx);
-  ui->copyPathSeen = true;
+  // The callback reports intermediate chunks only. The terminal 100% belongs
+  // to migrateLegacyEpubCache() returning true after the record is committed
+  // and verified, so a staged-but-unpublished last chunk can never look done.
+  if (bytesTotal == 0 || bytesDone >= bytesTotal) return;
+  const int percent = static_cast<int>((static_cast<uint64_t>(bytesDone) * 100ULL) / bytesTotal);
+  if (percent <= ui->lastPercent) return;  // dedupe equal percentages
   const uint32_t now = static_cast<uint32_t>(millis());
-  const int percent = bytesTotal > 0 ? static_cast<int>((static_cast<uint64_t>(bytesDone) * 100ULL) / bytesTotal) : 0;
   // fillPopupProgress() refreshes only the popup bar's dirty rect
   // (displayWindow), so no full-screen refresh per step; still throttle the
   // chunk callbacks to one visible update per interval.
-  if (bytesDone < bytesTotal && now - ui->lastRefreshMs < kMigrationProgressRefreshMs) return;
+  if (now - ui->lastRefreshMs < kMigrationProgressRefreshMs) return;
   ui->lastRefreshMs = now;
+  ui->lastPercent = percent;
   GUI.fillPopupProgress(*ui->renderer, ui->popupRect, percent);
 }
 
@@ -980,12 +985,16 @@ bool EpubReaderActivity::loadBook() {
   // Rename path: bar at 0% before the single rename call, 100% after it. The
   // copy fallback drives real per-chunk bytes through the callback. The probe
   // above is the one pre-check; ineligible opens skip migration entirely.
+  bool migrated = false;
   if (migratingCache) {
-    progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", newCachePath.c_str(),
-                                           onMigrationCopyProgress, &migrationUi);
+    migrated = progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", newCachePath.c_str(),
+                                                      onMigrationCopyProgress, &migrationUi);
   }
   if (migratingCache) {
-    if (!migrationUi.copyPathSeen) {
+    // Only a verified migration may show completion: the callback stops short
+    // of 100%, so a failed or staged-but-unpublished record leaves the bar
+    // where the last real chunk reached.
+    if (migrated) {
       GUI.fillPopupProgress(renderer, migrationUi.popupRect, 100);
     }
     // Popup closes before load(): clear the area and issue ONE full refresh.

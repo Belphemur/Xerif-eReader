@@ -286,6 +286,7 @@ class ProgressMigrationTest : public ::testing::Test {
     Storage.failWriteCount = 0;
     Storage.failReplaceCount = 0;
     Storage.failRenameCount = 0;
+    Storage.failReplacePath.clear();
     testClockMs = 0;
     progressManager.begin();
   }
@@ -515,6 +516,55 @@ TEST_F(ProgressMigrationTest, CopyProgressIsMonotonicAndCompletes) {
   EXPECT_EQ(progress.back().second, expectedTotal);
   EXPECT_EQ(Storage.files.at(kNewDir + "/big.bin"), bigFile);
   EXPECT_EQ(Storage.files.at(kNewDir + "/sections/nested.bin"), nestedFile);
+}
+
+TEST_F(ProgressMigrationTest, ZeroByteConflictMergeReportsSuccess) {
+  const std::string legacyRecord = encodedRecord(false, false, 2, 4, 20, 0, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.mkdir(kNewDir.c_str());
+  Storage.files[kNewDir + "/book.bin"] = "newer-local-cache";
+
+  std::vector<std::pair<size_t, size_t>> progress;
+  const auto onProgress = [](void* ctx, const size_t done, const size_t total) {
+    static_cast<std::vector<std::pair<size_t, size_t>>*>(ctx)->emplace_back(done, total);
+  };
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str(), onProgress,
+                                                     &progress));
+
+  // Nothing to copy: both callbacks are (0,0), and the record is still
+  // published so the popup can close at a verified 100%.
+  ASSERT_FALSE(progress.empty());
+  for (const auto& [done, total] : progress) {
+    EXPECT_EQ(done, 0u);
+    EXPECT_EQ(total, 0u);
+  }
+  EXPECT_EQ(Storage.files.at(kNewDir + "/progress.bin"), legacyRecord);
+}
+
+TEST_F(ProgressMigrationTest, FailedPublicationAfterLastChunkReportsFailure) {
+  const std::string legacyRecord = encodedRecord(false, false, 2, 4, 20, 0, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.mkdir((kLegacyDir + "/sections").c_str());
+  Storage.files[kLegacyDir + "/sections/0.bin"] = "section-cache";
+  Storage.mkdir(kNewDir.c_str());  // conflict forces the copy path
+  Storage.failReplacePath = kNewDir + "/progress.bin";
+
+  std::vector<std::pair<size_t, size_t>> progress;
+  const auto onProgress = [](void* ctx, const size_t done, const size_t total) {
+    static_cast<std::vector<std::pair<size_t, size_t>>*>(ctx)->emplace_back(done, total);
+  };
+  EXPECT_FALSE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str(), onProgress,
+                                                      &progress));
+
+  // The chunk copy finished (last callback hit the total), then publication
+  // failed: no new record, legacy source intact, and the callback never
+  // reported completion beyond the real bytes.
+  ASSERT_FALSE(progress.empty());
+  EXPECT_EQ(progress.back().first, std::string("section-cache").size());
+  EXPECT_EQ(progress.back().second, std::string("section-cache").size());
+  EXPECT_EQ(Storage.files.count(kNewDir + "/progress.bin"), 0u);
+  EXPECT_EQ(Storage.files.at(kNewDir + "/sections/0.bin"), "section-cache");
+  EXPECT_EQ(Storage.files.at(kLegacyDir + "/progress.bin"), legacyRecord);
 }
 
 TEST_F(ProgressMigrationTest, WriteFailureOnCopyPathLeavesRetryPossible) {
