@@ -170,21 +170,13 @@ TEST(ShouldPrefetchNextTest, ShortChapterNeverFiresOnUnknownLength) {
 // After a COMPLETED build of a short chapter the worker chains into the
 // following spine, bounded by kShortChapterChainMaxSpines.
 
-TEST(ShouldChainPrefetchTest, TwoPageChapterChainsAtFirstDepth) {
-  EXPECT_TRUE(fibp::shouldChainPrefetch(2, 0));
-}
+TEST(ShouldChainPrefetchTest, TwoPageChapterChainsAtFirstDepth) { EXPECT_TRUE(fibp::shouldChainPrefetch(2, 0)); }
 
-TEST(ShouldChainPrefetchTest, ShortChapterChainsAtDepthTwo) {
-  EXPECT_TRUE(fibp::shouldChainPrefetch(9, 2));
-}
+TEST(ShouldChainPrefetchTest, ShortChapterChainsAtDepthTwo) { EXPECT_TRUE(fibp::shouldChainPrefetch(9, 2)); }
 
-TEST(ShouldChainPrefetchTest, TenPagesIsLongEnoughToStopTheChain) {
-  EXPECT_FALSE(fibp::shouldChainPrefetch(10, 0));
-}
+TEST(ShouldChainPrefetchTest, TenPagesIsLongEnoughToStopTheChain) { EXPECT_FALSE(fibp::shouldChainPrefetch(10, 0)); }
 
-TEST(ShouldChainPrefetchTest, ZeroPagesNeverChains) {
-  EXPECT_FALSE(fibp::shouldChainPrefetch(0, 0));
-}
+TEST(ShouldChainPrefetchTest, ZeroPagesNeverChains) { EXPECT_FALSE(fibp::shouldChainPrefetch(0, 0)); }
 
 TEST(ShouldChainPrefetchTest, BudgetSpentStopsTheChain) {
   EXPECT_FALSE(fibp::shouldChainPrefetch(5, fibp::kShortChapterChainMaxSpines));
