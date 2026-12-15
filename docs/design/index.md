@@ -5,7 +5,7 @@ folder — **do not hand-edit**; edit the record, then run
 `python3 scripts/build_design_index.py`. The repo-root `AGENTS.md` links
 here and is not updated per record.
 
-**68 top-level records.** One file per decision
+**69 top-level records.** One file per decision
 (`YYYY-MM-DD-topic.md`); the date+slug is the identity — never renumber
 or reuse one. A superseding decision is a NEW record that flips the old
 one's Status to superseded; accepted records are never rewritten in
@@ -63,6 +63,7 @@ way it is.
 | [2026-12-11-progress-continuity.md](2026-12-11-progress-continuity.md) | Progress continuity across cache-key change + chapter-boundary paging | 2026-12-11 |
 | [2026-12-14-jpeg-file-handle-contract.md](2026-12-14-jpeg-file-handle-contract.md) | JPEG file callback handle contract — one typed seam for JPEGDEC's fHandle | 2026-12-14 |
 | [2026-12-15-disable-gt911-idle-touch-park.md](2026-12-15-disable-gt911-idle-touch-park.md) | Design: disable the GT911 idle touch park / gesture-wake logic (auto-sleep conflict) | 2026-12-15 |
+| [2026-12-15-wake-resume-opt2.md](2026-12-15-wake-resume-opt2.md) | Wake-resume round 2: boot font discovery cache + hint verdict reuse + single-parse sleep cover | 2026-12-15 |
 
 ## Draft / pending
 
