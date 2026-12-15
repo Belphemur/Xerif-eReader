@@ -267,6 +267,7 @@ bool FibpPrefetchWorker::begin(const BeginContext& ctx) {
   if (ctx.spineCount == 0) return false;
 
   cancel_.store(false, std::memory_order_release);
+  heapParked_.store(false, std::memory_order_release);
   snprintf(epubPath_, sizeof(epubPath_), "%s", ctx.epubPath);
   snprintf(cacheDir_, sizeof(cacheDir_), "%s", ctx.cacheDir);
   snprintf(familyName_, sizeof(familyName_), "%s", ctx.familyName);
@@ -346,6 +347,20 @@ bool FibpPrefetchWorker::ensureTask() {
   // (timing-dependent use-after-free). A null semaphore means no task ever
   // existed: spawn directly. Returns true when a task is (or already was)
   // running so callers can dedup their respawn bookkeeping.
+  //
+  // A heap-parked exit (run()'s 5 s floor wait expired) is retryable but only
+  // once the floor actually cleared, and only after the parked task is gone:
+  // while memory stays low a respawn would just park again on every trigger.
+  // The gate runs BEFORE the dedup-recording branch in notifyChapterProgress,
+  // so a report deferred here leaves lastPrefetchFiredSpine_ unset and the
+  // next report retries for free.
+  const bool heapParked = heapParked_.load(std::memory_order_acquire);
+  const bool floorClear =
+      fibp::heapFloorClear(ESP.getFreeHeap(), ESP.getMaxAllocHeap(), kMinFreeHeap, kMinMaxAllocHeap);
+  if (!fibp::heapParkedRespawnReady(heapParked, running_.load(std::memory_order_acquire), floorClear)) {
+    return false;
+  }
+  if (heapParked) heapParked_.store(false, std::memory_order_release);
   if (running_.load(std::memory_order_acquire) || cancel_.load(std::memory_order_acquire)) {
     return running_.load(
         std::memory_order_acquire);  // a live task keeps running (and replans); a cancelling worker never respawns
@@ -552,6 +567,7 @@ bool FibpPrefetchWorker::cancel() {
   stackReserveAttempted_ = false;
   taskCreated_ = false;
   exitJoined_ = false;
+  heapParked_.store(false, std::memory_order_release);
   if (runtime_ != nullptr) runtime_->close();
   runtime_.reset();
   decryptor_.reset();
@@ -688,15 +704,21 @@ void FibpPrefetchWorker::run() {
     // latching active()/preventAutoSleep() forever (§4.B). Not marked failed:
     // the spine was never attempted, and a later trigger can respawn.
     bool heapParked = false;
-    if (ESP.getFreeHeap() < kMinFreeHeap || ESP.getMaxAllocHeap() < kMinMaxAllocHeap) {
+    // The 5 s parked exit RE-ARMS the spawn dedup so a chapter trigger
+    // accepted before or during the wait is not lost, and sets heapParked_
+    // (BEFORE running_ drops, release-ordered) so ensureTask() defers
+    // respawns on the heap gate until the floor clears — see ensureTask().
+    if (!fibp::heapFloorClear(ESP.getFreeHeap(), ESP.getMaxAllocHeap(), kMinFreeHeap, kMinMaxAllocHeap)) {
       parked_.store(true, std::memory_order_release);
       const uint32_t heapWaitStartMs = millis();
-      while ((ESP.getFreeHeap() < kMinFreeHeap || ESP.getMaxAllocHeap() < kMinMaxAllocHeap) &&
+      while (!fibp::heapFloorClear(ESP.getFreeHeap(), ESP.getMaxAllocHeap(), kMinFreeHeap, kMinMaxAllocHeap) &&
              !cancel_.load(std::memory_order_acquire) && gen_.load(std::memory_order_acquire) == gen) {
         if (fibp::shouldParkWorkerAfterWait(millis() - heapWaitStartMs, kHeapFloorMaxWaitMs)) {
           LOG_INF("PREF", "heap floor wait exceeded — worker parking (free=%u max=%u)",
                   static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
           building_.store(fibp::kNoChapter, std::memory_order_release);
+          heapParked_.store(true, std::memory_order_release);
+          lastPrefetchFiredSpine_.store(fibp::kNoChapter, std::memory_order_release);
           heapParked = true;
           break;
         }

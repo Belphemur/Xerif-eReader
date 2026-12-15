@@ -214,9 +214,14 @@ class FibpPrefetchWorker {
   std::atomic<uint16_t> lastPrefetchFiredSpine_{fibp::kNoChapter};  // spawn dedup (notifyChapterProgress)
   std::atomic<uint16_t> building_{fibp::kNoChapter};                // spine the task is laying out
   std::atomic<bool> parked_{false};                                 // inside a bounded non-progress wait
-  std::atomic<uint16_t> resumeSpine_{fibp::kNoChapter};             // reader-requested partial resume claim
-  SemaphoreHandle_t exitedSem_ = nullptr;                           // worker gives before self-delete
-  SemaphoreHandle_t paramsMux_ = nullptr;                           // guards params_ scalar swaps
+  // Set by run() when the 5 s heap-floor wait expired and the task is about
+  // to self-exit; ensureTask() defers respawns while it holds until the heap
+  // floor clears (no task churn while memory stays low). Cleared on spawn and
+  // in cancel()/begin().
+  std::atomic<bool> heapParked_{false};
+  std::atomic<uint16_t> resumeSpine_{fibp::kNoChapter};  // reader-requested partial resume claim
+  SemaphoreHandle_t exitedSem_ = nullptr;                // worker gives before self-delete
+  SemaphoreHandle_t paramsMux_ = nullptr;                // guards params_ scalar swaps
   TaskHandle_t task_ = nullptr;
 
   // Session-persistent static task storage (dram-x3 Finding 1): the worker

@@ -262,3 +262,30 @@ TEST(BoundedWaitTest, OverMaxParks) {
   EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(5001, 5000));
   EXPECT_TRUE(fibp::shouldParkWorkerAfterWait(501, 500));
 }
+
+// ── Heap-floor gate + post-park respawn policy (2026-12-14 latch §4.B) ─────
+
+TEST(HeapFloorTest, ClearOnlyWhenBothFloorsMet) {
+  // kMinFreeHeap = 32 KB, kMinMaxAllocHeap = 16 KB: both must be met.
+  EXPECT_TRUE(fibp::heapFloorClear(32768, 16384, 32768, 16384));
+  EXPECT_TRUE(fibp::heapFloorClear(40000, 20000, 32768, 16384));
+  EXPECT_FALSE(fibp::heapFloorClear(32767, 16384, 32768, 16384));
+  EXPECT_FALSE(fibp::heapFloorClear(32768, 16383, 32768, 16384));
+  EXPECT_FALSE(fibp::heapFloorClear(0, 0, 32768, 16384));
+}
+
+TEST(HeapParkedRespawnTest, NonHeapParkedRespawnsAsBefore) {
+  // A normal self-exit ("fully indexed") never consults the heap gate.
+  EXPECT_TRUE(fibp::heapParkedRespawnReady(/*heapParked=*/false, /*taskRunning=*/false, /*floorClear=*/false));
+  EXPECT_TRUE(fibp::heapParkedRespawnReady(false, true, false));
+}
+
+TEST(HeapParkedRespawnTest, WaitsForFloorRecoveryAndTaskExit) {
+  // Trigger accepted while the heap stays low: no respawn churn.
+  EXPECT_FALSE(fibp::heapParkedRespawnReady(/*heapParked=*/true, /*taskRunning=*/false, /*floorClear=*/false));
+  // Parked task still exiting: defer, even if the floor looks clear already.
+  EXPECT_FALSE(fibp::heapParkedRespawnReady(true, /*taskRunning=*/true, /*floorClear=*/true));
+  EXPECT_FALSE(fibp::heapParkedRespawnReady(true, true, false));
+  // Task gone and floor recovered: the pending trigger may respawn.
+  EXPECT_TRUE(fibp::heapParkedRespawnReady(true, false, true));
+}

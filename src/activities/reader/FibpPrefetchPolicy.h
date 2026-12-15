@@ -6,6 +6,7 @@
 
 #if defined(CROSSPOINT_TTF_READER)
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace freeink {
@@ -106,6 +107,22 @@ inline bool shouldStopChunk(const bool cancelled, const uint32_t currentGen, con
 // §4.B/§4.D): a wait that reaches or exceeds its budget parks/exits the worker;
 // below the budget it keeps waiting.
 inline bool shouldParkWorkerAfterWait(const uint32_t waitMs, const uint32_t maxMs) { return waitMs >= maxMs; }
+
+// Heap-floor gate shared by the worker's wait loop and its post-park respawn:
+// the floor is clear only when both the free heap and the largest contiguous
+// block are at/above the configured minimums (the reader's DRAM budget, R1).
+inline bool heapFloorClear(const size_t freeHeap, const size_t maxAllocHeap, const size_t minFreeHeap,
+                           const size_t minMaxAllocHeap) {
+  return freeHeap >= minFreeHeap && maxAllocHeap >= minMaxAllocHeap;
+}
+
+// Post-heap-park respawn gate: a worker that exited on the heap floor is only
+// respawned after its task is gone and the floor has cleared again — never
+// while memory stays low (that would spawn a task that parks 5 s later on
+// every page-turn report) and never while the parked task is still exiting.
+inline bool heapParkedRespawnReady(const bool heapParked, const bool taskRunning, const bool floorClear) {
+  return !heapParked || (!taskRunning && floorClear);
+}
 
 }  // namespace fibp
 }  // namespace book
