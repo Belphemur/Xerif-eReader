@@ -70,3 +70,74 @@ TEST(AutoSleepTriggerTest, TimeoutZeroNeverTriggers) {
   // SETTINGS "Never" (31) maps to 0; CROSSPOINT_NO_AUTO_SLEEP forces 0 too.
   EXPECT_FALSE(inactivity::shouldTriggerAutoSleep(1000000, 0, true));
 }
+
+// ── GT911 touch-idle park gate (§4.A follow-up) ────────────────────────────
+namespace {
+
+inactivity::TouchParkConditions idleTouchConditions() {
+  return inactivity::TouchParkConditions{
+      .parkingEnabled = true,
+      .wakeSourcePresent = true,
+      .alreadyAsleep = false,
+      .usbGate = true,
+      .buttonHeld = false,
+      .keepAwakeHint = false,
+      .idleThresholdMet = true,
+      .retryWindowOpen = true,
+  };
+}
+
+}  // namespace
+
+TEST(TouchParkTest, ParksWhenIdleAndNoKeepAwakeHint) {
+  EXPECT_TRUE(inactivity::shouldParkTouch(idleTouchConditions()));
+}
+
+// The regression this pins: the inactivity clock ages while an activity holds
+// preventAutoSleep() (e.g. KeyboardEntryActivity, CatalogActivity loading).
+// The hint-driven wake branch at the top of the loop wakes a parked
+// controller on that same hint with no user input, so parking under the hint
+// would park/wake-thrash every retry interval.
+TEST(TouchParkTest, KeepAwakeHintBlocksPark) {
+  auto c = idleTouchConditions();
+  c.keepAwakeHint = true;
+  EXPECT_FALSE(inactivity::shouldParkTouch(c));
+}
+
+TEST(TouchParkTest, ExistingGuardsStillBlockPark) {
+  {
+    auto c = idleTouchConditions();
+    c.parkingEnabled = false;
+    EXPECT_FALSE(inactivity::shouldParkTouch(c));
+  }
+  {
+    auto c = idleTouchConditions();
+    c.wakeSourcePresent = false;
+    EXPECT_FALSE(inactivity::shouldParkTouch(c));
+  }
+  {
+    auto c = idleTouchConditions();
+    c.alreadyAsleep = true;
+    EXPECT_FALSE(inactivity::shouldParkTouch(c));
+  }
+  {
+    auto c = idleTouchConditions();
+    c.usbGate = false;
+    EXPECT_FALSE(inactivity::shouldParkTouch(c));
+  }
+  {
+    auto c = idleTouchConditions();
+    c.buttonHeld = true;
+    EXPECT_FALSE(inactivity::shouldParkTouch(c));
+  }
+  {
+    auto c = idleTouchConditions();
+    c.idleThresholdMet = false;
+    EXPECT_FALSE(inactivity::shouldParkTouch(c));
+  }
+  {
+    auto c = idleTouchConditions();
+    c.retryWindowOpen = false;
+    EXPECT_FALSE(inactivity::shouldParkTouch(c));
+  }
+}

@@ -2379,14 +2379,25 @@ void loop() {
       // latched awake until the next activity edge.
       static unsigned long lastParkAttempt = 0;
       const bool gesturePark = SETTINGS.touchIdleSleepGesture != 0;
-      if ((SETTINGS.touchIdleSleep || gesturePark) && hasTouchIndependentWakeSource() && !gpio.isTouchAsleep() &&
-          millis() - lastActivityTime >= HalPowerManager::GT911_IDLE_SLEEP_MS && usbGate &&
-          // Never park under a live contact: the held-contact wake above does
-          // not reset the inactivity timer, so a parked controller would be
-          // woken again on the next iteration and park/wake-thrash forever.
-          // Mirrors the SDK's own refusal to park with a live contact
-          // (InputManager::enterGt911Sleep, touchPressed/touchHomeKeyDown).
-          !gpio.anyPhysicalButtonHeld() && millis() - lastParkAttempt >= HalPowerManager::GT911_PARK_RETRY_MS) {
+      // Park and wake must agree on a hint-only keep-awake state: while an
+      // activity holds preventAutoSleep() the wake branch at the top of the
+      // loop wakes a parked controller on that same hint without user input,
+      // so parking it would park/wake-thrash every retry interval. Never park
+      // under a live contact either: the held-contact wake above does not
+      // reset the inactivity timer. Mirrors the SDK's own refusal to park with
+      // a live contact (InputManager::enterGt911Sleep,
+      // touchPressed/touchHomeKeyDown).
+      const inactivity::TouchParkConditions parkConditions{
+          .parkingEnabled = SETTINGS.touchIdleSleep || gesturePark,
+          .wakeSourcePresent = hasTouchIndependentWakeSource(),
+          .alreadyAsleep = gpio.isTouchAsleep(),
+          .usbGate = usbGate,
+          .buttonHeld = gpio.anyPhysicalButtonHeld(),
+          .keepAwakeHint = activityManager.preventAutoSleep(),
+          .idleThresholdMet = millis() - lastActivityTime >= HalPowerManager::GT911_IDLE_SLEEP_MS,
+          .retryWindowOpen = millis() - lastParkAttempt >= HalPowerManager::GT911_PARK_RETRY_MS,
+      };
+      if (inactivity::shouldParkTouch(parkConditions)) {
         lastParkAttempt = millis();
         if (gesturePark) {
           gpio.setTouchSleepGesture();
