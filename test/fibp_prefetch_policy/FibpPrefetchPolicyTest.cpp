@@ -166,6 +166,29 @@ TEST(ShouldPrefetchNextTest, ShortChapterNeverFiresOnUnknownLength) {
   EXPECT_FALSE(fibp::shouldPrefetchNext(0, 0));
 }
 
+// ── Short-chapter chain (owner directive, 2026-12-11) ──────────────────────
+// After a COMPLETED build of a short chapter the worker chains into the
+// following spine, bounded by kShortChapterChainMaxSpines.
+
+TEST(ShouldChainPrefetchTest, TwoPageChapterChainsAtFirstDepth) { EXPECT_TRUE(fibp::shouldChainPrefetch(2, 0)); }
+
+TEST(ShouldChainPrefetchTest, ShortChapterChainsAtDepthTwo) { EXPECT_TRUE(fibp::shouldChainPrefetch(9, 2)); }
+
+TEST(ShouldChainPrefetchTest, TenPagesIsLongEnoughToStopTheChain) { EXPECT_FALSE(fibp::shouldChainPrefetch(10, 0)); }
+
+TEST(ShouldChainPrefetchTest, ZeroPagesNeverChains) { EXPECT_FALSE(fibp::shouldChainPrefetch(0, 0)); }
+
+TEST(ShouldChainPrefetchTest, BudgetSpentStopsTheChain) {
+  EXPECT_FALSE(fibp::shouldChainPrefetch(5, fibp::kShortChapterChainMaxSpines));
+}
+
+TEST(ShouldChainPrefetchTest, VeryLongChapterNeverChains) {
+  // The page count is the cache's 32-bit count: a chapter above the uint16_t
+  // range must not wrap into the short branch.
+  EXPECT_FALSE(fibp::shouldChainPrefetch(65536u, 0));
+  EXPECT_FALSE(fibp::shouldChainPrefetch(65537u, 0));
+}
+
 TEST(ShouldPrefetchNextTest, GrowingWatermarkIsNeverTreatedAsShortChapter) {
   // The reader reports the pages written SO FAR while a build owns the chapter,
   // so a long chapter's first cold-start pass reports a 1..9 watermark at page 0.
