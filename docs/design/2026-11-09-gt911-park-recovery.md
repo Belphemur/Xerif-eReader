@@ -1,7 +1,7 @@
 # Design addendum: GT911 idle sleep — fail-safe park entry + poll self-heal
 
 Addendum to `2026-09-24-gt911-idle-sleep.md` §3 Tier B. Date: 2026-11-09.
-Status: accepted, to be implemented by the `fix/gt911-park-recovery` PRs.
+Status: SUPERSEDED by 2026-12-15-disable-gt911-idle-touch-park.md — the app-side idle touch park and its recovery ladder were retired (auto-sleep conflict).
 
 ## 1. Defect report that falsifies Tier B's assumptions
 

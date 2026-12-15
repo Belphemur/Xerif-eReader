@@ -5,7 +5,7 @@ folder — **do not hand-edit**; edit the record, then run
 `python3 scripts/build_design_index.py`. The repo-root `AGENTS.md` links
 here and is not updated per record.
 
-**67 top-level records.** One file per decision
+**68 top-level records.** One file per decision
 (`YYYY-MM-DD-topic.md`); the date+slug is the identity — never renumber
 or reuse one. A superseding decision is a NEW record that flips the old
 one's Status to superseded; accepted records are never rewritten in
@@ -32,7 +32,6 @@ way it is.
 | [2026-09-19-freetype-render-cache.md](2026-09-19-freetype-render-cache.md) | FreeType render performance: glyph cache, hinting re-enable, fast face loading, next-page prerender | 2026-09-19 |
 | [2026-09-20-async-input.md](2026-09-20-async-input.md) | Async input sampling: buttons and touch that never miss a window | 2026-09-20 |
 | [2026-09-22-input-coverage.md](2026-09-22-input-coverage.md) | Input coverage audit: sources, consumers, combinations (S11) | 2026-09-22 |
-| [2026-09-24-gt911-idle-sleep.md](2026-09-24-gt911-idle-sleep.md) | Design: GT911 touch controller — sleep toward touch-only wake | 2026-09-24 |
 | [2026-09-27-quick-font-preview.md](2026-09-27-quick-font-preview.md) | Quick-menu font sizing unification + Font preview Activity | 2026-09-27 |
 | [2026-09-29-atomic-file-writes.md](2026-09-29-atomic-file-writes.md) | Consolidating CrossPoint file writes onto the SDK's atomic write path | 2026-09-29 |
 | [2026-09-29-hint-probe-measurement.md](2026-09-29-hint-probe-measurement.md) | Hint-probe measurement: call depth vs. font cost | 2026-09-29 |
@@ -52,7 +51,6 @@ way it is.
 | [2026-11-03-memory-claims.md](2026-11-03-memory-claims.md) | Design: Memory-claim gate — suspend background consumers for memory-heavy operations | 2026-11-03 |
 | [2026-11-03-wake-release-shutdown-swallow.md](2026-11-03-wake-release-shutdown-swallow.md) | Wake-release swallow for shutdown boots (X4 Pro) — design | 2026-11-03 |
 | [2026-11-08-dev-ota-pr-firmware.md](2026-11-08-dev-ota-pr-firmware.md) | Dev OTA PR firmware — build snapshots of open pull requests in the rolling dev pre-release | 2026-11-08 |
-| [2026-11-09-gt911-park-recovery.md](2026-11-09-gt911-park-recovery.md) | Design addendum: GT911 idle sleep — fail-safe park entry + poll self-heal | 2026-11-09 |
 | [2026-11-16-power-short-click-merge-regression.md](2026-11-16-power-short-click-merge-regression.md) | Power short-click dead after the upstream #4407 merge — design | 2026-11-16 |
 | [2026-11-23-content-aware-ci.md](2026-11-23-content-aware-ci.md) | ADR: Content-aware CI / merge gate | 2026-11-23 |
 | [2026-11-25-image-pipeline-adr.md](2026-11-25-image-pipeline-adr.md) | ADR: X4 Pro Image Pipeline — Blue-Noise Tone Bake in Linear Light | 2026-11-25 |
@@ -64,6 +62,7 @@ way it is.
 | [2026-12-11-justify-stretch-floor-cap.md](2026-12-11-justify-stretch-floor-cap.md) | Justify stretch: gap floor + stretch cap (sparse-line spacing fix) | 2026-12-11 |
 | [2026-12-11-progress-continuity.md](2026-12-11-progress-continuity.md) | Progress continuity across cache-key change + chapter-boundary paging | 2026-12-11 |
 | [2026-12-14-jpeg-file-handle-contract.md](2026-12-14-jpeg-file-handle-contract.md) | JPEG file callback handle contract — one typed seam for JPEGDEC's fHandle | 2026-12-14 |
+| [2026-12-15-disable-gt911-idle-touch-park.md](2026-12-15-disable-gt911-idle-touch-park.md) | Design: disable the GT911 idle touch park / gesture-wake logic (auto-sleep conflict) | 2026-12-15 |
 
 ## Draft / pending
 
@@ -95,12 +94,14 @@ is the shape.
 | Record | Decision | Superseded by | Date |
 | --- | --- | --- | --- |
 | [2026-09-17-freetype-font-backend.md](2026-09-17-freetype-font-backend.md) | FreeType font backend for the native-TTF reader | `2026-09-18-freetype-backend-as-built.md` | 2026-09-17 |
+| [2026-09-24-gt911-idle-sleep.md](2026-09-24-gt911-idle-sleep.md) | Design: GT911 touch controller — sleep toward touch-only wake | `2026-12-15-disable-gt911-idle-touch-park.md` | 2026-09-24 |
 | [2026-10-04-preserve-reading-position-across-reindex.md](2026-10-04-preserve-reading-position-across-reindex.md) | Preserve the reading position across a reindex (font change / cache invalidation) | `2026-10-08-ttf-position-restore-without-full-reindex.md` | 2026-10-04 |
 | [2026-11-07-ttf-image-engine.md](2026-11-07-ttf-image-engine.md) | TTF-path image engine — predecode, format parity, quality | `2026-11-25-image-pipeline-adr.md` | 2026-11-07 |
 | [2026-11-08-ttf-image-contrast-and-fit.md](2026-11-08-ttf-image-contrast-and-fit.md) | TTF Image Path — Contrast Redesign & Full-Fit Guarantee (v2) | `2026-11-25-image-pipeline-adr.md` | 2026-11-08 |
 | [2026-11-08-ttf-image-grayscale-quality.md](2026-11-08-ttf-image-grayscale-quality.md) | TTF image path — grayscale quality (display routing + tone bake) | `2026-11-25-image-pipeline-adr.md` | 2026-11-08 |
 | [2026-11-08-ttf-image-text-in-image.md](2026-11-08-ttf-image-text-in-image.md) | TTF image text-in-image legibility — edge handling pass | `2026-11-25-image-pipeline-adr.md` | 2026-11-08 |
 | [2026-11-08-ttf-image-texture-quality.md](2026-11-08-ttf-image-texture-quality.md) | TTF image texture quality — flat fields, banding, small text | `2026-11-25-image-pipeline-adr.md` | 2026-11-08 |
+| [2026-11-09-gt911-park-recovery.md](2026-11-09-gt911-park-recovery.md) | Design addendum: GT911 idle sleep — fail-safe park entry + poll self-heal | `2026-12-15-disable-gt911-idle-touch-park.md` | 2026-11-09 |
 | [2026-11-09-ttf-image-blockiness.md](2026-11-09-ttf-image-blockiness.md) | TTF image blockiness — bake-side rebuild of the texture/dither contract | `2026-11-25-image-pipeline-adr.md` | 2026-11-09 |
 | [2026-11-09-ttf-image-dpid-clahe.md](2026-11-09-ttf-image-dpid-clahe.md) | TTF image pipeline — DPID resize + CLAHE local contrast | `2026-11-25-image-pipeline-adr.md` | 2026-11-09 |
 | [2026-11-20-cover-image-pipeline.md](2026-11-20-cover-image-pipeline.md) | Cover Image Pipeline — Blue-Noise Bake for Covers, Thumbs, and Sleep Art | `2026-11-25-image-pipeline-adr.md` | 2026-11-20 |
