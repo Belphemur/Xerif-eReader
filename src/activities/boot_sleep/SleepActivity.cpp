@@ -806,10 +806,15 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
 // either replaces the clean; the gray-setup failure fallback
 // re-issues it (with a redraw, since the frame is already in the framebuffer).
 // Overlay and shutdown callers leave it null and behave exactly as before.
+void drawReadingProgressLine(const GfxRenderer& renderer, int progressPercent, uint32_t timeLeftSeconds, int pagesLeft,
+                             int y = -1);
+
 void displayImageWithGrayscale(GfxRenderer& renderer, const Bitmap& bitmap, const int x, const int y, const int maxW,
                                const int maxH, const float cropX, const float cropY, const bool hasGreyscale,
                                const bool preserveBackground = false, const bool allowAbsolutePlanes = true,
-                               const Bitmap* grayCover = nullptr, bool* deferredPreClean = nullptr) {
+                               const Bitmap* grayCover = nullptr, bool* deferredPreClean = nullptr,
+                               const int progressPercent = -1, const uint32_t timeLeftSeconds = 0,
+                               const int pagesLeft = -1) {
   if (!hasGreyscale) {
     renderer.displayBuffer(kSleepClean);
     return;
@@ -880,6 +885,13 @@ void displayImageWithGrayscale(GfxRenderer& renderer, const Bitmap& bitmap, cons
       ready = false;
       break;
     }
+    // Absolute planes repaint the panel from plane content alone, so the
+    // full-screen progress text must be drawn into each plane too. Inside an
+    // absolute plane GfxRenderer forces BW glyph drawing, which writes ink as
+    // 0 bits — the same value as black image ink in the plane buffers.
+    if (absolute && !preserveBackground && progressPercent >= 0) {
+      drawReadingProgressLine(renderer, progressPercent, timeLeftSeconds, pagesLeft);
+    }
     if (mode == GfxRenderer::GRAYSCALE_LSB) {
       renderer.copyGrayscaleLsbBuffers();
     } else {
@@ -928,7 +940,7 @@ static uint32_t loadTimeLeftFallback(const std::string& bookPath) {
 // pages left"), centered near the bottom of the screen (or at an explicit y
 // for the framed shutdown layout). Negative progress draws nothing.
 void drawReadingProgressLine(const GfxRenderer& renderer, const int progressPercent, const uint32_t timeLeftSeconds,
-                             const int pagesLeft, const int y = -1) {
+                             const int pagesLeft, const int y) {
   if (progressPercent < 0) return;
   char text[48];
   formatSleepProgressLine(progressPercent, timeLeftSeconds, pagesLeft, text, sizeof(text));
@@ -1395,13 +1407,16 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     return;
   }
 
-  // Absolute planes repaint the whole panel from the plane content alone, so
-  // they would erase the progress text living in the base framebuffer. While
-  // text is shown, force the OEM fold pipeline, which keeps base content
-  // (same choice renderShutdownImageFramed makes for its frame + caption).
+  // A full-screen absolute pass redraws the progress text into both planes
+  // (displayImageWithGrayscale), so the cover no longer needs the overlay HALF
+  // base when a progress line is shown. Background-preserving overlays keep
+  // their scene content in the base framebuffer and stay on the overlay path
+  // while text is present (same choice renderShutdownImageFramed makes for
+  // its frame + caption).
   displayImageWithGrayscale(renderer, bitmap, x, y, pageWidth, pageHeight, cropX, cropY, hasGreyscale,
-                            preserveBackground, /*allowAbsolutePlanes=*/progressPercent < 0, overlayGrayCover,
-                            &sleepPreCleanPending_);
+                            preserveBackground,
+                            /*allowAbsolutePlanes=*/preserveBackground ? progressPercent < 0 : true, overlayGrayCover,
+                            &sleepPreCleanPending_, progressPercent, timeLeftSeconds, pagesLeft);
 }
 
 bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog, const int progressPercent,
@@ -1603,6 +1618,33 @@ bool SleepActivity::resolveCoverBmpPath(const GfxRenderer& renderer, const std::
   } else if (FsHelpers::hasReflowableBookExtension(bookPath)) {
     // Handle EPUB, TXT, or Markdown file
     Epub lastEpub(bookPath, "/.crosspoint");
+#ifdef BOARD_HAS_PSRAM
+    // Warm combined cover cache: the cache path comes from the book's own
+    // identity key (no archive parse). Both the sleep-entry staging call and
+    // the cover render resolve here, so a warm sleep parses the epub zero
+    // times. A miss keeps the original parse + generation path below.
+    if (FsHelpers::hasEpubExtension(bookPath)) {
+      const int themeThumbHeight = GUI.homeCoverThumbHeight(renderer);
+      const int identityHeight =
+          themeThumbHeight > 0 ? themeThumbHeight : UITheme::getInstance().getMetrics().homeCoverHeight;
+      const std::string cachedPath = lastEpub.getCoverCachePath(identityHeight, cropped);
+      if (!cachedPath.empty() &&
+          imagebake::coverBitmapIsValid(cachedPath.c_str(), identityHeight, imagebake::CoverSection::Cover)) {
+        outPath = cachedPath;
+        return true;
+      }
+    }
+#else
+    // Without the combined cache the legacy BMP is checked first by
+    // generateCoverBmp() anyway; an existing file needs no metadata parse.
+    {
+      const std::string legacyPath = lastEpub.getCoverBmpPath(cropped, originalThresholds);
+      if (Storage.exists(legacyPath.c_str())) {
+        outPath = legacyPath;
+        return true;
+      }
+    }
+#endif
     // Skip loading css since we only need metadata here
     if (!lastEpub.load(true, true)) {
       LOG_ERR("SLP", "Failed to load last epub");
