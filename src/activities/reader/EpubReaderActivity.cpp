@@ -128,11 +128,34 @@ constexpr unsigned long fibpDeferPollMs = 250;
 // Indexing popup for the rest of the spine (a 93-page spine measured 243 s
 // at low power, tens of seconds even at full speed).
 constexpr unsigned long fibpDeferTakeoverMs = 1500;
+// Chunk-level copy-fallback progress is throttled to one bar update per 500 ms
+// (the popup bar already refreshes its dirty rect via fillPopupProgress).
+constexpr uint32_t kMigrationProgressRefreshMs = 500;
 // How long the reader waits for the worker to pick up a resume claim
 // before the margin fallback owns the extension (soak addendum).
 constexpr unsigned long kFibpResumeClaimGraceMs = 2000;
 constexpr float bookmarkProgressEpsilon = 0.0001f;
 constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
+
+struct MigrationPopupProgress {
+  GfxRenderer* renderer = nullptr;
+  Rect popupRect{};
+  uint32_t lastRefreshMs = 0;
+  bool copyPathSeen = false;
+};
+
+void onMigrationCopyProgress(void* ctx, const size_t bytesDone, const size_t bytesTotal) {
+  auto* ui = static_cast<MigrationPopupProgress*>(ctx);
+  ui->copyPathSeen = true;
+  const uint32_t now = static_cast<uint32_t>(millis());
+  const int percent = bytesTotal > 0 ? static_cast<int>((static_cast<uint64_t>(bytesDone) * 100ULL) / bytesTotal) : 0;
+  // fillPopupProgress() refreshes only the popup bar's dirty rect
+  // (displayWindow), so no full-screen refresh per step; still throttle the
+  // chunk callbacks to one visible update per interval.
+  if (bytesDone < bytesTotal && now - ui->lastRefreshMs < kMigrationProgressRefreshMs) return;
+  ui->lastRefreshMs = now;
+  GUI.fillPopupProgress(*ui->renderer, ui->popupRect, percent);
+}
 
 // Word i's font: headings and CSS font-size runs can differ from the section font.
 int clippingWordFont(const GfxRenderer& renderer, const int fontId, const TextBlock& block, const uint16_t i) {
@@ -937,10 +960,35 @@ bool EpubReaderActivity::loadBook() {
   }
 
   // Upstream #4766 keyed the EPUB cache by size+mtime, orphaning progress.bin
-  // in the pre-change directory. Repair before load(): the copied sections and
-  // cover caches then satisfy the open's cache probes, and the record is
-  // published last so a crash never makes the legacy dir the victim.
-  progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", loadedEpub->getCachePath().c_str());
+  // in the pre-change directory. Repair before load(): rename-first moves the
+  // legacy tree into the new key (copy-merge only on conflict/rename failure),
+  // and the popup is gated on the side-effect-free probe so a normal open
+  // paints nothing.
+  const std::string& newCachePath = loadedEpub->getCachePath();
+  const bool migratingCache =
+      progressManager.willMigrateLegacyCache(bookPath.c_str(), "/.crosspoint", newCachePath.c_str());
+  MigrationPopupProgress migrationUi;
+  if (migratingCache) {
+    disableFastInitialRefresh();
+    migrationUi.renderer = &renderer;
+    migrationUi.popupRect = GUI.drawPopup(renderer, tr(STR_MIGRATING_POSITION));
+    migrationUi.lastRefreshMs = static_cast<uint32_t>(millis());
+    // Hash phase: outline-only popup bar (0% fill) reads as work in progress.
+    GUI.fillPopupProgress(renderer, migrationUi.popupRect, 0);
+  }
+  // Rename path: bar at 0% before the single rename call, 100% after it. The
+  // copy fallback drives real per-chunk bytes through the callback.
+  progressManager.migrateLegacyEpubCache(bookPath.c_str(), "/.crosspoint", newCachePath.c_str(),
+                                         migratingCache ? onMigrationCopyProgress : nullptr,
+                                         migratingCache ? &migrationUi : nullptr);
+  if (migratingCache) {
+    if (!migrationUi.copyPathSeen) {
+      GUI.fillPopupProgress(renderer, migrationUi.popupRect, 100);
+    }
+    // Popup closes before load(): clear the area and issue ONE full refresh.
+    renderer.clearScreen();
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  }
 
   const bool uncached = !Storage.exists((loadedEpub->getCachePath() + "/book.bin").c_str());
   if (uncached) {
