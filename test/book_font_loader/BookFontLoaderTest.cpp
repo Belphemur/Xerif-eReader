@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "BookFontLoader.h"
+#include "FontManifestStore.h"
+#include "HintVerdictStore.h"
 #include "TestHeapHooks.h"
 #include "adapters/TtfUiFont.h"
 #include "render/TtfFont.h"
@@ -1930,3 +1932,370 @@ TEST(BookFontLoaderStreaming, StreamedReloadHasCleanHandleLifecycle) {
   EXPECT_TRUE(loader.streamSourceOpenForTest(0));
 }
 #endif  // CROSSPOINT_FONT_BACKEND_FT
+
+// ── Font-manifest registry (design 2026-12-15-wake-resume-opt2 §5 B1a) ───────
+
+TEST(FontManifestStoreTest, HeaderRoundTripRejectsCorruption) {
+  font_manifest::Header header;
+  header.policyTag = 0x11223344u;
+  header.fingerprint = 0xAABBCCDDu;
+  header.checksum = 0x55667788u;
+  header.familyCount = 5;
+  uint8_t bytes[font_manifest::kHeaderBytes] = {};
+  ASSERT_TRUE(font_manifest::encodeHeader(header, bytes));
+
+  font_manifest::Header decoded;
+  ASSERT_TRUE(font_manifest::decodeHeader(bytes, decoded));
+  EXPECT_EQ(decoded.policyTag, header.policyTag);
+  EXPECT_EQ(decoded.fingerprint, header.fingerprint);
+  EXPECT_EQ(decoded.checksum, header.checksum);
+  EXPECT_EQ(decoded.familyCount, header.familyCount);
+
+  uint8_t corrupt[font_manifest::kHeaderBytes] = {};
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[0] ^= 1;  // magic
+  EXPECT_FALSE(font_manifest::decodeHeader(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[font_manifest::kOffVersion] = 2;  // version
+  EXPECT_FALSE(font_manifest::decodeHeader(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[font_manifest::kOffVersion + 2] = 1;  // reserved
+  EXPECT_FALSE(font_manifest::decodeHeader(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[font_manifest::kOffFamilyCount] = font_manifest::kMaxFamilies + 1;
+  EXPECT_FALSE(font_manifest::decodeHeader(corrupt, decoded));
+
+  // The policy tag pins the font backend and refine-rules revision.
+  EXPECT_NE(font_manifest::policyTag(font_manifest::kBackendTagFt),
+            font_manifest::policyTag(font_manifest::kBackendTagStb));
+}
+
+TEST(FontManifestStoreTest, FaceScalarsRoundTripRejectsUnknownStyle) {
+  font_manifest::FaceScalars scalars;
+  scalars.styleFlags = 3;
+  scalars.faceIndex = 2;
+  scalars.fileSize = 0x12345678u;
+  scalars.mtime = 0x9ABCDEF0u;
+  uint8_t bytes[font_manifest::kFaceScalarBytes] = {};
+  font_manifest::encodeFaceScalars(scalars, bytes);
+  font_manifest::FaceScalars decoded;
+  ASSERT_TRUE(font_manifest::decodeFaceScalars(bytes, decoded));
+  EXPECT_EQ(decoded.styleFlags, scalars.styleFlags);
+  EXPECT_EQ(decoded.faceIndex, scalars.faceIndex);
+  EXPECT_EQ(decoded.fileSize, scalars.fileSize);
+  EXPECT_EQ(decoded.mtime, scalars.mtime);
+  bytes[0] = 4;  // no such style bit combination
+  EXPECT_FALSE(font_manifest::decodeFaceScalars(bytes, decoded));
+}
+
+TEST(FontManifestRegistry, FingerprintWalksMetadataOnlyAndTracksChanges) {
+  resetStorage();
+  constexpr const char* kFace = "/fonts/Alpha/Alpha-Regular.ttf";
+  seedFile(kFace, "abc");
+  Storage.mtimes[kFace] = 0x100u;
+
+  uint32_t fp = 0;
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(fp));
+  uint32_t same = 0;
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(same));
+  EXPECT_EQ(fp, same);
+
+  // Hidden files/dirs and non-font extensions are ignored, like scanFonts.
+  seedFile("/fonts/.Trashes/Junk-Regular.ttf", "junk");
+  Storage.mtimes["/fonts/.Trashes/Junk-Regular.ttf"] = 0x55u;
+  seedFile("/fonts/Alpha/Note.txt", "not a font");
+  Storage.mtimes["/fonts/Alpha/Note.txt"] = 0x66u;
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(same));
+  EXPECT_EQ(fp, same);
+
+  // Size, mtime, and membership changes each move the fingerprint.
+  Storage.mtimes[kFace] = 0x101u;
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(same));
+  EXPECT_NE(fp, same);
+  const uint32_t mtimeChanged = same;
+
+  seedFile(kFace, "abcd");
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(same));
+  EXPECT_NE(mtimeChanged, same);
+  const uint32_t sizeChanged = same;
+
+  // Renaming a candidate (same bytes and mtime) moves the fingerprint too.
+  const std::string faceBytes = Storage.files[kFace];
+  const uint32_t faceMtime = Storage.mtimes[kFace];
+  Storage.files.erase(kFace);
+  Storage.mtimes.erase(kFace);
+  constexpr const char* kRenamed = "/fonts/Alpha/Alpha-Regular2.ttf";
+  seedFile(kRenamed, faceBytes);
+  Storage.mtimes[kRenamed] = faceMtime;
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(same));
+  EXPECT_NE(sizeChanged, same);
+  Storage.files.erase(kRenamed);
+  Storage.mtimes.erase(kRenamed);
+  seedFile(kFace, faceBytes);
+  Storage.mtimes[kFace] = faceMtime;
+  uint32_t restoredFp = 0;
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(restoredFp));
+  EXPECT_EQ(restoredFp, sizeChanged);
+
+  constexpr const char* kBold = "/fonts/Alpha/Alpha-Bold.ttf";
+  seedFile(kBold, "b");
+  Storage.mtimes[kBold] = 0x200u;
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(same));
+  EXPECT_NE(sizeChanged, same);
+  Storage.files.erase(kBold);
+  Storage.mtimes.erase(kBold);
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(same));
+  EXPECT_EQ(sizeChanged, same);
+
+  // An untimestamped candidate disables the registry for this boot.
+  Storage.mtimes[kFace] = 0u;
+  EXPECT_FALSE(book::BookFontLoader::computeFontTreeFingerprintForTest(same));
+  resetStorage();
+}
+
+TEST(FontManifestRegistry, SaveLoadRoundTripAndRejections) {
+  resetStorage();
+  constexpr const char* kReg = "/fonts/Deja/Deja-Regular.ttf";
+  constexpr const char* kDejaBold = "/fonts/Deja/Deja-Bold.ttf";
+  constexpr const char* kOther = "/.fonts/Other/Other-Italic.otf";
+  seedFile(kReg, "1234");
+  seedFile(kDejaBold, "56");
+  seedFile(kOther, "789");
+  Storage.mtimes[kReg] = 0x111u;
+  Storage.mtimes[kDejaBold] = 0x222u;
+  Storage.mtimes[kOther] = 0x333u;
+
+  uint32_t fp = 0;
+  ASSERT_TRUE(book::BookFontLoader::computeFontTreeFingerprintForTest(fp));
+
+  book::BookFontLoader loader;
+  auto& fam0 = loader.editFamily(0);
+  std::snprintf(fam0.name, sizeof(fam0.name), "%s", "Deja");
+  fam0.faceCount = 2;
+  fam0.faces[0].styleFlags = book::StyleNone;
+  fam0.faces[0].faceIndex = 0;
+  fam0.faces[0].fileSize = 4;
+  fam0.faces[0].mtime = 0x111u;
+  std::snprintf(fam0.faces[0].name, sizeof(fam0.faces[0].name), "%s", "deja-regular");
+  std::snprintf(fam0.faces[0].file, sizeof(fam0.faces[0].file), "%s", kReg);
+  fam0.faces[1].styleFlags = book::StyleBold;
+  fam0.faces[1].faceIndex = 1;
+  fam0.faces[1].fileSize = 2;
+  fam0.faces[1].mtime = 0x222u;
+  std::snprintf(fam0.faces[1].name, sizeof(fam0.faces[1].name), "%s", "deja-bold");
+  std::snprintf(fam0.faces[1].file, sizeof(fam0.faces[1].file), "%s", kDejaBold);
+  auto& fam1 = loader.editFamily(1);
+  std::snprintf(fam1.name, sizeof(fam1.name), "%s", "Other");
+  fam1.faceCount = 1;
+  fam1.faces[0].styleFlags = book::StyleItalic;
+  fam1.faces[0].fileSize = 3;
+  fam1.faces[0].mtime = 0x333u;
+  std::snprintf(fam1.faces[0].name, sizeof(fam1.faces[0].name), "%s", "other-italic");
+  std::snprintf(fam1.faces[0].file, sizeof(fam1.faces[0].file), "%s", kOther);
+  loader.setFamilyCountForTest(2);
+
+  ASSERT_TRUE(loader.saveManifestRegistryForTest(fp));
+  const std::string& saved = Storage.files[font_manifest::kFilePath];
+  const size_t expectedBytes = font_manifest::kHeaderBytes + (font_manifest::kFamilyNameBytes + 1) +
+                               2 * font_manifest::kFaceRecordBytes + (font_manifest::kFamilyNameBytes + 1) +
+                               font_manifest::kFaceRecordBytes;
+  EXPECT_EQ(saved.size(), expectedBytes);
+
+  book::BookFontLoader restored;
+  restored.editFamily(0).faceCount = 1;  // existing manifest content is replaced by a load
+  restored.setFamilyCountForTest(1);
+  ASSERT_TRUE(restored.loadManifestRegistryForTest(fp));
+  EXPECT_EQ(restored.familyCount(), 2u);
+  const auto* rf0 = restored.familyForTest(0);
+  const auto* rf1 = restored.familyForTest(1);
+  ASSERT_NE(rf0, nullptr);
+  ASSERT_NE(rf1, nullptr);
+  EXPECT_STREQ(rf0->name, "Deja");
+  ASSERT_EQ(rf0->faceCount, 2u);
+  EXPECT_STREQ(rf0->faces[0].name, "deja-regular");
+  EXPECT_STREQ(rf0->faces[0].file, kReg);
+  EXPECT_EQ(rf0->faces[0].styleFlags, book::StyleNone);
+  EXPECT_EQ(rf0->faces[0].fileSize, 4u);
+  EXPECT_EQ(rf0->faces[0].mtime, 0x111u);
+  EXPECT_EQ(rf0->faces[1].styleFlags, book::StyleBold);
+  EXPECT_EQ(rf0->faces[1].faceIndex, 1u);
+  EXPECT_STREQ(rf0->faces[1].file, kDejaBold);
+  EXPECT_STREQ(rf1->name, "Other");
+  EXPECT_EQ(rf1->faces[0].styleFlags, book::StyleItalic);
+  EXPECT_EQ(rf1->faces[0].fileSize, 3u);
+  EXPECT_STREQ(rf1->faces[0].file, kOther);
+
+  // A different tree fingerprint must miss.
+  book::BookFontLoader wrongFp;
+  EXPECT_FALSE(wrongFp.loadManifestRegistryForTest(fp ^ 1u));
+  EXPECT_EQ(wrongFp.familyCount(), 0u);
+
+  // Corrupt payload byte, truncated file, trailing byte, wrong policy: miss.
+  const std::string good = saved;
+  Storage.files[font_manifest::kFilePath][font_manifest::kHeaderBytes + 2] ^= 0x40;
+  EXPECT_FALSE(wrongFp.loadManifestRegistryForTest(fp));
+  Storage.files[font_manifest::kFilePath] = good.substr(0, good.size() - 1);
+  EXPECT_FALSE(wrongFp.loadManifestRegistryForTest(fp));
+  Storage.files[font_manifest::kFilePath] = good + "x";
+  EXPECT_FALSE(wrongFp.loadManifestRegistryForTest(fp));
+  std::string badPolicy = good;
+  badPolicy[font_manifest::kOffPolicyTag] ^= 0x01;
+  Storage.files[font_manifest::kFilePath] = badPolicy;
+  EXPECT_FALSE(wrongFp.loadManifestRegistryForTest(fp));
+  // Non-font-root path in a record is rejected even before the checksum.
+  std::string badPath = good;
+  const size_t pathOffset =
+      font_manifest::kHeaderBytes + font_manifest::kFamilyNameBytes + 1 + font_manifest::kFaceNameBytes;
+  memcpy(&badPath[pathOffset], "/etc/passwd\0", 12);
+  Storage.files[font_manifest::kFilePath] = badPath;
+  EXPECT_FALSE(wrongFp.loadManifestRegistryForTest(fp));
+  resetStorage();
+}
+
+TEST(FontManifestRegistry, LoneLongStemFaceSavesAndRestores) {
+  resetStorage();
+  const std::string stem(64, 'a');
+  const std::string path = "/fonts/Long/" + stem + ".ttf";
+  seedFile(path, "x");
+  Storage.mtimes[path] = 0x123u;
+
+  static book::FamilyInfo fams[BookFontLoader::kMaxDiscoveredFamilies];
+  uint8_t count = 0;
+  ASSERT_TRUE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+  ASSERT_EQ(count, 1u);
+  ASSERT_EQ(fams[0].faceCount, 1u);
+  EXPECT_NE(fams[0].faces[0].name[0], '\0');
+
+  uint32_t fp = 0;
+  ASSERT_TRUE(BookFontLoader::computeFontTreeFingerprintForTest(fp));
+  book::BookFontLoader saver;
+  saver.editFamily(0) = fams[0];
+  saver.setFamilyCountForTest(1);
+  ASSERT_TRUE(saver.saveManifestRegistryForTest(fp));
+
+  book::BookFontLoader restored;
+  ASSERT_TRUE(restored.loadManifestRegistryForTest(fp));
+  ASSERT_NE(restored.familyForTest(0), nullptr);
+  EXPECT_STREQ(restored.familyForTest(0)->faces[0].name, fams[0].faces[0].name);
+  resetStorage();
+}
+
+TEST(FontManifestRegistry, IncompleteScanNeverPublishesManifest) {
+  resetStorage();
+  constexpr const char* kFace = "/fonts/Fam/Fam-Regular.ttf";
+  seedFile(kFace, "x");
+  Storage.mtimes[kFace] = 0x10u;
+
+  // A family folder that fails to open marks discovery incomplete.
+  Storage.failOpens.insert("/fonts/Fam");
+  static book::FamilyInfo fams[BookFontLoader::kMaxDiscoveredFamilies];
+  uint8_t count = 0;
+  EXPECT_FALSE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+  EXPECT_EQ(count, 0u);
+
+  // An existing root whose open fails is also incomplete (not "missing").
+  Storage.failOpens.clear();
+  Storage.failOpens.insert("/fonts");
+  count = 0;
+  EXPECT_FALSE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+
+  // begin() must not save a manifest after the incomplete scan.
+  book::BookFontLoader loader;
+  loader.begin();
+  EXPECT_EQ(Storage.files.count(font_manifest::kFilePath), 0u);
+  resetStorage();
+}
+
+#if defined(CROSSPOINT_FONT_BACKEND_FT)
+TEST(RefineStylesTest, CompletionFlagDistinguishesTransientFromUnsupported) {
+  resetStorage();
+  seedFile("/fonts/Missing/Missing-Regular.ttf", "x");
+  static book::FamilyInfo fams[BookFontLoader::kMaxDiscoveredFamilies];
+  uint8_t count = 0;
+  ASSERT_TRUE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+  ASSERT_EQ(count, 1u);
+  // A transient open failure keeps filename roles usable but reports incomplete.
+  Storage.failOpens.insert("/fonts/Missing/Missing-Regular.ttf");
+  EXPECT_FALSE(BookFontLoader::refineStylesForTest(fams, count));
+  Storage.failOpens.clear();
+  // Unsupported font bytes are a deterministic fallback and count as complete.
+  seedFile("/fonts/Garbage/Garbage-Regular.ttf", "NOTAFONT");
+  count = 0;
+  ASSERT_TRUE(BookFontLoader::scanFontsForTest("/fonts", fams, count));
+  ASSERT_EQ(count, 2u);
+  EXPECT_TRUE(BookFontLoader::refineStylesForTest(fams, count));
+  resetStorage();
+}
+#endif
+
+// ── Durable hint verdict record (design 2026-12-15-wake-resume-opt2 §5 B1b) ──
+
+TEST(HintVerdictStoreTest, RecordRoundTripRejectsCorruptionAndZeroKey) {
+  hint_verdict::Record record;
+  record.key = 0x11223344u;
+  record.policyTag = 0xDEADBEEFu;
+  record.sizePt = 18;
+  record.mask = 0x09;
+  uint8_t bytes[hint_verdict::kRecordBytes] = {};
+  ASSERT_TRUE(hint_verdict::encode(record, bytes));
+  EXPECT_EQ(bytes[hint_verdict::kOffReserved], 0);  // reserved byte must stay zero
+
+  hint_verdict::Record decoded;
+  ASSERT_TRUE(hint_verdict::decode(bytes, decoded));
+  EXPECT_EQ(decoded.key, record.key);
+  EXPECT_EQ(decoded.policyTag, record.policyTag);
+  EXPECT_EQ(decoded.sizePt, record.sizePt);
+  EXPECT_EQ(decoded.mask, record.mask);
+
+  uint8_t corrupt[hint_verdict::kRecordBytes] = {};
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[hint_verdict::kOffMagic] ^= 1;  // magic
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[hint_verdict::kOffVersion] = 2;  // version
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[hint_verdict::kOffReserved] = 1;  // reserved
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  hint_verdict::putU32(corrupt + hint_verdict::kOffKey, 0);  // zero key is the no-verdict sentinel
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+}
+
+TEST(HintVerdictStoreTest, ChecksumRejectsMaskTamperingAndOutOfRangeMask) {
+  hint_verdict::Record record;
+  record.key = 0x11223344u;
+  record.policyTag = 0xDEADBEEFu;
+  record.sizePt = 18;
+  record.mask = 0x01;
+  uint8_t bytes[hint_verdict::kRecordBytes] = {};
+  ASSERT_TRUE(hint_verdict::encode(record, bytes));
+  hint_verdict::Record decoded;
+  ASSERT_TRUE(hint_verdict::decode(bytes, decoded));
+
+  // Clearing the degrade bit without updating the checksum must be rejected.
+  uint8_t corrupt[hint_verdict::kRecordBytes] = {};
+  memcpy(corrupt, bytes, sizeof(corrupt));
+  corrupt[hint_verdict::kOffMask] = 0x00;
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+  // Even a recomputed checksum rejects bits outside the four face slots.
+  hint_verdict::Record badMask;
+  badMask.key = record.key;
+  badMask.policyTag = record.policyTag;
+  badMask.sizePt = record.sizePt;
+  badMask.mask = 0x10;
+  ASSERT_TRUE(hint_verdict::encode(badMask, corrupt));
+  EXPECT_FALSE(hint_verdict::decode(corrupt, decoded));
+}
+
+TEST(HintVerdictStoreTest, PolicyTagTracksMeasurementRules) {
+  const uint32_t base = hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x46545531u, 14, 0x12345678u);
+  EXPECT_NE(base, hint_verdict::policyTag(49153, 40960, 57344, 2, 40, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40961, 57344, 2, 40, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57345, 2, 40, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 4, 40, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 35, 0x46545531u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x53544231u, 14, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x46545531u, 16, 0x12345678u));
+  EXPECT_NE(base, hint_verdict::policyTag(49152, 40960, 57344, 2, 40, 0x46545531u, 14, 0x87654321u));
+}

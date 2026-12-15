@@ -30,6 +30,8 @@ class HalStorage {
   std::map<std::string, uint32_t> mtimes;
   // Registered directory paths (open() returns a directory handle for them).
   std::set<std::string> dirs;
+  // Test control: paths whose Storage.open() must fail (I/O error injection).
+  std::set<std::string> failOpens;
 
   bool openFileForWrite(const char* moduleName, const char* path, HalFile& file);
   bool openFileForWrite(const char* moduleName, const String& path, HalFile& file) {
@@ -38,7 +40,7 @@ class HalStorage {
   bool remove(const char* path);
   bool rename(const char* oldPath, const char* newPath);
   bool replaceFile(const char* tmpPath, const char* path);
-  bool exists(const char* path) { return files.count(path) != 0; }
+  bool exists(const char* path) { return files.count(path) != 0 || dirs.count(path) != 0; }
   bool ensureDirectoryExists(const char*) { return true; }
 
  private:

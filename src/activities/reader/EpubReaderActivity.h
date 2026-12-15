@@ -101,6 +101,14 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmOffset = 0;
   bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  // Soak `first_render` bracket: captured at the first render-wrapper entry and
+  // emitted at the moment lastRenderCompleteMs is set (the readability bound).
+  unsigned long profFirstRenderStartMs = 0;
+  bool profFirstRenderStarted = false;
+  bool profFirstRenderLogged = false;
+  void profNoteFirstRenderComplete();
+#endif
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
   bool recentsEntryRemoved = false;

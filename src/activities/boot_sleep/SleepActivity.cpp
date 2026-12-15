@@ -394,6 +394,32 @@ class BwFrameKeeper {
   const bool stored;
 };
 
+// Saves the already-rendered B/W base for an absolute full-screen gray pass
+// (which overwrites the framebuffer with plane data and activates the panel
+// only on displayGrayBuffer()). If a plane pass fails, the base is restored and
+// activated so the previous screen is never left on the panel; on success the
+// backup is discarded because absolute planes keep the gray panel baseline.
+class AbsoluteFrameBackup {
+ public:
+  AbsoluteFrameBackup(GfxRenderer& renderer, const bool needed)
+      : renderer(renderer), stored(needed && renderer.storeBwBuffer()) {}
+  ~AbsoluteFrameBackup() {
+    if (stored) renderer.discardStoredBwBuffer();
+  }
+  bool ready() const { return stored; }
+  void restore() {
+    if (!stored) return;
+    renderer.restoreBwBuffer(false);
+    stored = false;
+  }
+  AbsoluteFrameBackup(const AbsoluteFrameBackup&) = delete;
+  AbsoluteFrameBackup& operator=(const AbsoluteFrameBackup&) = delete;
+
+ private:
+  GfxRenderer& renderer;
+  bool stored;
+};
+
 bool beginOverlayGrayPlane(GfxRenderer& renderer, const Bitmap* grayCover, const GfxRenderer::RenderMode plane,
                            const bool absolute) {
   if (grayCover) {
@@ -785,6 +811,9 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
   }
 }
 
+void drawReadingProgressLine(const GfxRenderer& renderer, int progressPercent, uint32_t timeLeftSeconds, int pagesLeft,
+                             int y = -1);
+
 // Flush an image that is already drawn into the BW framebuffer (at the given
 // placement) to the panel, running the grayscale pipeline when the bitmap
 // carries gray levels. The gray plane passes only mark gray pixels, so other
@@ -809,7 +838,9 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
 void displayImageWithGrayscale(GfxRenderer& renderer, const Bitmap& bitmap, const int x, const int y, const int maxW,
                                const int maxH, const float cropX, const float cropY, const bool hasGreyscale,
                                const bool preserveBackground = false, const bool allowAbsolutePlanes = true,
-                               const Bitmap* grayCover = nullptr, bool* deferredPreClean = nullptr) {
+                               const Bitmap* grayCover = nullptr, bool* deferredPreClean = nullptr,
+                               const int progressPercent = -1, const uint32_t timeLeftSeconds = 0,
+                               const int pagesLeft = -1) {
   if (!hasGreyscale) {
     renderer.displayBuffer(kSleepClean);
     return;
@@ -819,12 +850,16 @@ void displayImageWithGrayscale(GfxRenderer& renderer, const Bitmap& bitmap, cons
   // absolute-quality base pass; the overlay pipeline repaints into cleared
   // planes over the OEM HALF base.
   const bool absolute = allowAbsolutePlanes && renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported();
+  const bool absoluteFullScreen = absolute && !preserveBackground;
   // Keep the B/W frame across the OEM (non-absolute) gray passes: the retained
   // sleep frame (the Picco USB charge strip) needs the B/W frame back. Absolute
   // planes must keep the gray baseline: restoring the B/W frame there makes the
-  // next fast refresh drop the grays (Picco SSD1677).
+  // next fast refresh drop the grays (Picco SSD1677). A full-screen absolute
+  // pass still backs up the B/W base solely to recover it if the plane pass
+  // fails before displayGrayBuffer() activates anything.
   const BwFrameKeeper bwFrame(renderer, !absolute);
-  if (!bwFrame.ready()) {
+  AbsoluteFrameBackup absoluteBackup(renderer, absoluteFullScreen);
+  if (!bwFrame.ready() || (absoluteFullScreen && !absoluteBackup.ready())) {
     if (deferredPreClean && *deferredPreClean) {
       // Gray setup failed after the frame was drawn, with onEnter's pre-clean
       // still pending: clean to white, then redraw the frame so the panel
@@ -849,7 +884,14 @@ void displayImageWithGrayscale(GfxRenderer& renderer, const Bitmap& bitmap, cons
     if (preserveBackground || SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
       cleanBeforeAbsoluteGray(renderer);
     }
-    if (!renderer.displayGrayscaleBase(sleepGrayscaleMode(renderer), sleepBaseRefreshMode())) return;
+    if (!renderer.displayGrayscaleBase(sleepGrayscaleMode(renderer), sleepBaseRefreshMode())) {
+      if (absoluteFullScreen) {
+        renderer.setRenderMode(GfxRenderer::BW);
+        absoluteBackup.restore();
+        renderer.displayBuffer(kSleepClean);
+      }
+      return;
+    }
   } else {
     // OEM grayscale pipeline base. Must stay HALF: the gray nudge LUT is
     // calibrated against the pixel state the single-pass HALF waveform leaves
@@ -880,17 +922,34 @@ void displayImageWithGrayscale(GfxRenderer& renderer, const Bitmap& bitmap, cons
       ready = false;
       break;
     }
+    // Absolute planes repaint the panel from plane content alone, so the
+    // full-screen progress text must be drawn into each plane too. Inside an
+    // absolute plane GfxRenderer forces BW glyph drawing, which writes ink as
+    // 0 bits — the same value as black image ink in the plane buffers.
+    if (absolute && !preserveBackground && progressPercent >= 0) {
+      drawReadingProgressLine(renderer, progressPercent, timeLeftSeconds, pagesLeft);
+    }
     if (mode == GfxRenderer::GRAYSCALE_LSB) {
       renderer.copyGrayscaleLsbBuffers();
     } else {
       renderer.copyGrayscaleMsbBuffers();
     }
   }
-  if (ready)
+  if (ready) {
     renderer.displayGrayBuffer();
-  else
+    renderer.setRenderMode(GfxRenderer::BW);
+  } else if (absoluteFullScreen && absoluteBackup.ready()) {
+    // The absolute route has not activated the panel yet; restore the
+    // already-rendered B/W cover (+ progress text) and display it instead of
+    // leaving the previous screen visible.
+    LOG_ERR("SLP", "Incomplete grayscale image; falling back to B/W cover");
+    renderer.setRenderMode(GfxRenderer::BW);
+    absoluteBackup.restore();
+    renderer.displayBuffer(kSleepClean);
+  } else {
     LOG_ERR("SLP", "Incomplete grayscale image; keeping the current display");
-  renderer.setRenderMode(GfxRenderer::BW);
+    renderer.setRenderMode(GfxRenderer::BW);
+  }
 }
 
 void drawShutdownCaption(const GfxRenderer& renderer, const int captionY) {
@@ -928,7 +987,7 @@ static uint32_t loadTimeLeftFallback(const std::string& bookPath) {
 // pages left"), centered near the bottom of the screen (or at an explicit y
 // for the framed shutdown layout). Negative progress draws nothing.
 void drawReadingProgressLine(const GfxRenderer& renderer, const int progressPercent, const uint32_t timeLeftSeconds,
-                             const int pagesLeft, const int y = -1) {
+                             const int pagesLeft, const int y) {
   if (progressPercent < 0) return;
   char text[48];
   formatSleepProgressLine(progressPercent, timeLeftSeconds, pagesLeft, text, sizeof(text));
@@ -1395,13 +1454,16 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     return;
   }
 
-  // Absolute planes repaint the whole panel from the plane content alone, so
-  // they would erase the progress text living in the base framebuffer. While
-  // text is shown, force the OEM fold pipeline, which keeps base content
-  // (same choice renderShutdownImageFramed makes for its frame + caption).
+  // A full-screen absolute pass redraws the progress text into both planes
+  // (displayImageWithGrayscale), so the cover no longer needs the overlay HALF
+  // base when a progress line is shown. Background-preserving overlays keep
+  // their scene content in the base framebuffer and stay on the overlay path
+  // while text is present (same choice renderShutdownImageFramed makes for
+  // its frame + caption).
   displayImageWithGrayscale(renderer, bitmap, x, y, pageWidth, pageHeight, cropX, cropY, hasGreyscale,
-                            preserveBackground, /*allowAbsolutePlanes=*/progressPercent < 0, overlayGrayCover,
-                            &sleepPreCleanPending_);
+                            preserveBackground,
+                            /*allowAbsolutePlanes=*/preserveBackground ? progressPercent < 0 : true, overlayGrayCover,
+                            &sleepPreCleanPending_, progressPercent, timeLeftSeconds, pagesLeft);
 }
 
 bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog, const int progressPercent,
@@ -1603,6 +1665,41 @@ bool SleepActivity::resolveCoverBmpPath(const GfxRenderer& renderer, const std::
   } else if (FsHelpers::hasReflowableBookExtension(bookPath)) {
     // Handle EPUB, TXT, or Markdown file
     Epub lastEpub(bookPath, "/.crosspoint");
+#ifdef BOARD_HAS_PSRAM
+    // Warm combined cover cache: the cache path comes from the book's own
+    // identity key (no archive parse). Both the sleep-entry staging call and
+    // the cover render resolve here, so a warm sleep parses the epub zero
+    // times. A miss keeps the original parse + generation path below.
+    if (FsHelpers::hasEpubExtension(bookPath)) {
+      if (!lastEpub.verifyProtectionAccess()) {
+        LOG_ERR("SLP", "Protected book unavailable: %s", lastEpub.getProtectionError().c_str());
+        return false;
+      }
+      const int themeThumbHeight = GUI.homeCoverThumbHeight(renderer);
+      const int identityHeight =
+          themeThumbHeight > 0 ? themeThumbHeight : UITheme::getInstance().getMetrics().homeCoverHeight;
+      const std::string cachedPath = lastEpub.getCoverCachePath(identityHeight, cropped);
+      if (!cachedPath.empty() &&
+          imagebake::coverBitmapIsValid(cachedPath.c_str(), identityHeight, imagebake::CoverSection::Cover)) {
+        outPath = cachedPath;
+        return true;
+      }
+    }
+#else
+    // Without the combined cache the legacy BMP is checked first by
+    // generateCoverBmp() anyway; an existing file needs no metadata parse.
+    {
+      if (FsHelpers::hasEpubExtension(bookPath) && !lastEpub.verifyProtectionAccess()) {
+        LOG_ERR("SLP", "Protected book unavailable: %s", lastEpub.getProtectionError().c_str());
+        return false;
+      }
+      const std::string legacyPath = lastEpub.getCoverBmpPath(cropped, originalThresholds);
+      if (Storage.exists(legacyPath.c_str())) {
+        outPath = legacyPath;
+        return true;
+      }
+    }
+#endif
     // Skip loading css since we only need metadata here
     if (!lastEpub.load(true, true)) {
       LOG_ERR("SLP", "Failed to load last epub");

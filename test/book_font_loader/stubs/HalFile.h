@@ -63,6 +63,7 @@ class HalFile {
   }
   int read() { return -1; }
   size_t write(const void* buf, size_t count);  // defined in Stubs.cpp
+  bool sync() { return true; }                  // durable-write barrier (no-op on host)
   uint32_t modificationTime();                  // defined in Stubs.cpp
 
   bool isDirectory() const { return dir; }

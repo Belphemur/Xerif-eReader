@@ -1105,6 +1105,9 @@ void setupDisplayAndFonts(bool seamless = false) {
 SET_LOOP_TASK_STACK_SIZE(49152)
 
 void setup() {
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  const uint32_t profSetupEntryMs = millis();
+#endif
   BoardConfig::holdPowerRails();
 
   // ADR 2026-11-07 §14: the SDK recovery hatch — hold the board combo
@@ -1127,6 +1130,9 @@ void setup() {
 #if LOG_SERIAL_HAS_TX_TIMEOUT
   logSerial.setTxTimeoutMs(1);  // This is a load-bearing 1. Do not modify.
 #endif
+#endif
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  LOG_INF("PROF", "phase=wake_to_setup dur=%lu", static_cast<unsigned long>(millis() - profSetupEntryMs));
 #endif
 
   HalSystem::begin();
@@ -1189,6 +1195,10 @@ void setup() {
   // and downstream routing don't treat a user-interrupted sleep as a clean
   // power-off.
   const auto wakeupReason = gpio.getWakeupReason();
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  LOG_INF("PROF", "phase=wake_reason dur=%lu reason=%d", static_cast<unsigned long>(millis() - profSetupEntryMs),
+          static_cast<int>(wakeupReason));
+#endif
   if (wakeupReason != HalGPIO::WakeupReason::Timer && SETTINGS.getAutoPowerOffMs() > 0) {
     // Non-timer wake with auto-off configured: the staged auto-off marker is a
     // false positive — suppress it before takeLastShutdownKind() reads it.
@@ -1420,7 +1430,16 @@ void setup() {
   bool allowFastInitialReaderRefresh = false;
   bool cleanInitialHome = false;
 
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  LOG_INF("PROF", "phase=boot_pre_display dur=%lu", static_cast<unsigned long>(millis() - profSetupEntryMs));
+  const uint32_t profDisplayStartMs = millis();
+  LOG_INF("PROF", "phase=boot_display start");
+#endif
   setupDisplayAndFonts(resume != BootResume::Splash);
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+  LOG_INF("PROF", "phase=boot_display dur=%lu splashless=%d", static_cast<unsigned long>(millis() - profDisplayStartMs),
+          resume != BootResume::Splash ? 1 : 0);
+#endif
 
   // Auto power off: the dwell timer elapsed while in deep sleep. Render the
   // shutdown screen and cut power; the next power-button press is a normal
@@ -1525,7 +1544,14 @@ void setup() {
     APP_STATE.openBookCacheLegacy = false;
     APP_STATE.readerActivityLoadCount++;
     APP_STATE.saveToFile();
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+    const uint32_t profReaderOpenStartMs = millis();
+    LOG_INF("PROF", "phase=reader_open start fast=%d", allowFastInitialReaderRefresh ? 1 : 0);
+#endif
     activityManager.goToReader(path, allowFastInitialReaderRefresh);
+#if defined(BOOK_PROFILE) && defined(ENABLE_SERIAL_LOG)
+    LOG_INF("PROF", "phase=reader_open dur=%lu", static_cast<unsigned long>(millis() - profReaderOpenStartMs));
+#endif
   }
 
   if (resume == BootResume::Silent) {
