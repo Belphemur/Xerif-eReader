@@ -68,7 +68,10 @@ book-move path treats a failed rename as non-fatal). The migration becomes:
      `copyCacheFile`-based merge, progress-record-last) keeps BOTH trees,
      as today. This is the only path with a real wait, and it is the rare
      one (a pre-existing new-key dir from a previous partial migration or a
-     same-content collision).
+     same-content collision). Exception: a destination holding only Home's
+     regenerated cover/thumbnail artifacts (`thumb_<h>.bmp`, `cover_c*_<h>.pxc`,
+     cover temps — no `book.bin`, section caches or `progress.bin`) is not
+     real state; it is discarded and the rename path still runs.
 
 ### Data-contract deltas vs. the 2026-12-11 D1 record — and why they hold
 
@@ -173,3 +176,4 @@ python3 scripts/build_design_index.py && python3 scripts/build_design_index.py -
 | 2026-12-12 | Progress = hash phase (small bar/label) + rename phase (0→100% on the single call); only the copy fallback animates per-file. | Owner: "small progress bar computing the hash then progress when renaming." Honest progress over fake granularity. |
 | 2026-12-12 | Popup gated on a side-effect-free `willMigrateLegacyCache` probe; one full refresh at close. | A non-migrating open must not flash; anti-flash rule. |
 | 2026-12-12 | Copy fallback keeps every 2026-12-11 guarantee (staged writes, record-last, verify, legacy victim rules). | The fallback is the same code that ships today; only its trigger narrows to the conflict case. |
+| 2026-12-15 | A destination containing only regenerated thumbnail/cover artifacts is discarded before the rename instead of forcing the copy fallback. | Home's Continue-Reading thumbnail path creates the new-key directory before the reader opens, which turned every such open into a full copy. Those files carry no reading state; any real file (`book.bin`, section cache, `progress.bin`) still takes the copy-merge conflict path. |

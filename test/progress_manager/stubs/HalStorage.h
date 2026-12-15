@@ -134,7 +134,21 @@ class HalStorage {
     return true;
   }
   bool rmdir(const char* path) { return remove(path); }
-  bool removeDir(const char* path) { return remove(path); }
+  bool removeDir(const char* path) {
+    if (path == nullptr) return false;
+    const auto it = files.find(path);
+    if (it == files.end() || it->second != kStubDirectoryMarker) return false;
+    // Real removeDir recurses: erase every descendant before the marker.
+    const std::string prefix = std::string(path) + "/";
+    for (auto child = files.begin(); child != files.end();) {
+      if (child->first.compare(0, prefix.size(), prefix) == 0) {
+        child = files.erase(child);
+      } else {
+        ++child;
+      }
+    }
+    return files.erase(path) != 0;
+  }
   bool saveToPath(const std::string& path, const std::string& bytes) {
     files[path] = bytes;
     return true;

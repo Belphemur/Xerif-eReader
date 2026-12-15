@@ -429,6 +429,42 @@ TEST_F(ProgressMigrationTest, RenameFailureFallsBackToCopyAndPreservesLegacy) {
   EXPECT_EQ(progress.back().second, expectedTotal);
 }
 
+TEST_F(ProgressMigrationTest, ThumbnailOnlyDestinationTakesRenamePath) {
+  const std::string legacyRecord = encodedRecord(true, false, 3, 7, 40, 1234, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.mkdir((kLegacyDir + "/sections").c_str());
+  Storage.files[kLegacyDir + "/sections/0.bin"] = "section-cache";
+  // Home generated a thumbnail into the new-key dir before the reader opened.
+  Storage.mkdir(kNewDir.c_str());
+  Storage.files[kNewDir + "/thumb_120.bmp"] = "thumb";
+  Storage.files[kNewDir + "/cover_cf_120.pxc"] = "cover";
+  Storage.files[kNewDir + "/.cc1.thumb.tmp"] = "stale-temp";
+
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+
+  // The thumbnail-only destination was discarded; the legacy tree moved whole.
+  EXPECT_FALSE(Storage.exists(kLegacyDir.c_str()));
+  EXPECT_EQ(Storage.files.count(kNewDir + "/thumb_120.bmp"), 0u);
+  EXPECT_EQ(Storage.files.count(kNewDir + "/cover_cf_120.pxc"), 0u);
+  EXPECT_EQ(Storage.files.count(kNewDir + "/.cc1.thumb.tmp"), 0u);
+  EXPECT_EQ(Storage.files.at(kNewDir + "/progress.bin"), legacyRecord);
+  EXPECT_EQ(Storage.files.at(kNewDir + "/sections/0.bin"), "section-cache");
+}
+
+TEST_F(ProgressMigrationTest, DestinationWithRealStateStillUsesCopyFallback) {
+  const std::string legacyRecord = encodedRecord(false, false, 1, 2, 20, 0, 0, 0);
+  seedLegacyDir(legacyRecord);
+  Storage.mkdir(kNewDir.c_str());
+  Storage.files[kNewDir + "/thumb_120.bmp"] = "thumb";
+  Storage.files[kNewDir + "/book.bin"] = "newer-local-cache";
+
+  ASSERT_TRUE(progressManager.migrateLegacyEpubCache(kBookPath.c_str(), kCacheDir.c_str(), kNewDir.c_str()));
+  EXPECT_TRUE(Storage.exists(kLegacyDir.c_str()));
+  EXPECT_EQ(Storage.files.at(kNewDir + "/book.bin"), "newer-local-cache");
+  EXPECT_EQ(Storage.files.count(kNewDir + "/thumb_120.bmp"), 1u);
+  EXPECT_EQ(Storage.files.at(kNewDir + "/progress.bin"), legacyRecord);
+}
+
 TEST_F(ProgressMigrationTest, ConflictCopyFallbackKeepsBothTrees) {
   const std::string legacyRecord = encodedRecord(false, false, 1, 2, 20, 0, 0, 0);
   seedLegacyDir(legacyRecord);

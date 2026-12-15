@@ -175,6 +175,63 @@ bool copyCacheTree(const std::string& from, const std::string& to, CopyProgress*
   return true;
 }
 
+bool endsWith(const char* s, const char* suffix) {
+  const size_t slen = strlen(s);
+  const size_t suflen = strlen(suffix);
+  return slen >= suflen && strcmp(s + slen - suflen, suffix) == 0;
+}
+
+bool allDigits(const char* s, const size_t len) {
+  if (len == 0) return false;
+  for (size_t i = 0; i < len; ++i) {
+    if (s[i] < '0' || s[i] > '9') return false;
+  }
+  return true;
+}
+
+// Home can create the new-key cache directory before the reader opens the
+// book, solely to hold a freshly generated thumbnail/cover artifact. Those
+// files have no reading state and can be discarded so the migration still
+// takes the instant rename path; any other entry means a real conflict.
+bool isThumbnailArtifactName(const char* name) {
+  if (strcmp(name, "cover_legacy_v3.bmp") == 0 || strcmp(name, "cover_legacy_v3_crop.bmp") == 0 ||
+      strcmp(name, "cover_original_v3.bmp") == 0 || strcmp(name, "cover_original_v3_crop.bmp") == 0 ||
+      strcmp(name, ".cover.jpg") == 0 || strcmp(name, ".cover.png") == 0 || strcmp(name, ".cover.gif") == 0) {
+    return true;
+  }
+  if (strncmp(name, "thumb_", 6) == 0 && endsWith(name, ".bmp")) {
+    return allDigits(name + 6, strlen(name) - 6 - 4);
+  }
+  if (strncmp(name, "cover_c", 7) == 0 && endsWith(name, ".pxc")) {
+    return (name[7] == 'f' || name[7] == 'k') && name[8] == '_' && allDigits(name + 9, strlen(name) - 9 - 4);
+  }
+  if (strncmp(name, ".cc", 3) == 0 && (endsWith(name, ".tmp") || endsWith(name, ".tmp.asm"))) {
+    size_t i = 3;
+    while (name[i] >= '0' && name[i] <= '9') ++i;
+    return i > 3 && name[i] == '.';
+  }
+  return false;
+}
+
+bool destinationHasOnlyThumbnailArtifacts(const std::string& path) {
+  HalFile dir = Storage.open(path.c_str());
+  if (!dir || !dir.isDirectory()) return false;
+  bool sawArtifact = false;
+  for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    char name[256] = {};
+    const size_t nameLen = entry.getName(name, sizeof(name));
+    const bool isDir = entry.isDirectory();
+    entry.close();
+    if (nameLen == 0 || nameLen >= sizeof(name) || isDir) return false;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+    if (!isThumbnailArtifactName(name)) return false;
+    sawArtifact = true;
+  }
+  // An empty destination keeps the historical conflict semantics: only a
+  // directory that actually holds Home's thumbnail artifacts is discarded.
+  return sawArtifact;
+}
+
 bool readExactBytes(const char* tag, const std::string& path, uint8_t* out, size_t len) {
   HalFile f;
   if (!Storage.openFileForRead(tag, path, f) || f.fileSize64() != len) return false;
@@ -507,12 +564,24 @@ bool ProgressManager::migrateLegacyEpubCache(const char* bookPath, const char* c
   legacyFallbackAvailable_ = true;
   xSemaphoreGive(diskMutex_);
 
-  // Rename-first: when the destination is absent, a same-filesystem directory
-  // rename makes the legacy dir BE the new dir (atomic, instant; no data
-  // movement). A failed rename or an existing destination takes the copy-merge
-  // fallback below, which keeps the legacy dir intact.
-  bool renamed = false;
+  // Rename-first: when the destination is absent (or holds only a Home-
+  // generated thumbnail, which has no reading state), a same-filesystem
+  // directory rename makes the legacy dir BE the new dir (instant, no data
+  // movement). A failed rename or a destination with real cache state takes
+  // the copy-merge fallback below, which keeps the legacy dir intact.
+  bool canRename = false;
   if (!Storage.exists(plan.newPath.c_str())) {
+    canRename = true;
+  } else if (destinationHasOnlyThumbnailArtifacts(plan.newPath)) {
+    if (Storage.removeDir(plan.newPath.c_str())) {
+      LOG_INF(MUTEX_TAG, "Discarded thumbnail-only destination before rename: %s", plan.newPath.c_str());
+      canRename = true;
+    } else {
+      LOG_ERR(MUTEX_TAG, "Could not discard thumbnail-only destination: %s", plan.newPath.c_str());
+    }
+  }
+  bool renamed = false;
+  if (canRename) {
     if (Storage.rename(plan.legacyPath.c_str(), plan.newPath.c_str())) {
       renamed = true;
       LOG_INF(MUTEX_TAG, "Migrated legacy cache by rename: %s -> %s", plan.legacyPath.c_str(), plan.newPath.c_str());
