@@ -91,9 +91,11 @@ and the `.jpg` custom sleep cover (`BmpViewerActivity::saveJpegSleepCover`,
    fixture is loaded into the stub `HalStorage` and read through
    `jpegOpen`/`jpegRead`/`jpegSeek`/`jpegClose`, asserting the reported size,
    chunked reads, `JPEGFILE::iPos` tracking, byte-for-byte reassembly, seeks
-   (start, mid, past EOF), and close/re-open lifetime. With the pre-fix
-   `imagebake::DataSource*` cast the test calls through a bogus function
-   pointer and crashes.
+   (start, mid, past EOF), and close/re-open lifetime. The suite also opens
+   the fixture through `JPEGDEC::open()` with these callbacks and asserts the
+   32x32 dimensions parse. With the pre-fix `imagebake::DataSource*` cast the
+   callback reads/seek fail on the host stub; on device the same cast calls a
+   heap pointer as a function and crashes.
 4. **Documentation alignment**: the stale `HalFile*` callback comment in
    `JpegToFramebufferConverter.cpp` is corrected, and the historical
    "callbacks over `HalFile`" phrase in
@@ -118,7 +120,7 @@ and KISS; the losing option and its cost are recorded.
 | 2 | One typed open (`jpegOpenFileSource` returning `JpegFileSource*`) plus a thin `void*` wrapper pinned by `static_assert`. | **SOLID** (single point of type conversion) backed by DRY | Returning `void*` directly from the only open function would be simpler (KISS) but severs the compiler-checked link between the producer and the accessor; any handle-type change would compile silently into the same class of bug. |
 | 3 | Plain `JpegFileSource` struct + free functions; no template, `std::variant`, or tagged-handle wrapper. | **KISS** | A generic typed handle would cost template instantiations and code size for one concrete JPEGDEC callback table, and its type still erases to `void*` at the JPEGDEC boundary — no safety gain. |
 | 4 | Keep the existing per-open `new (std::nothrow)`/`delete` ownership in the moved open/close pair. | **KISS** (minimal diff) | Switching to `makeUniqueNoThrow` would require releasing the `unique_ptr` at the `void*` return and re-adopting it in close; the allocation is pre-existing, lived through v2.18.0–v2.19.0, and is not part of the defect. |
-| 5 | Test the four callbacks directly, not the full decoder pipeline. | **KISS** | Driving `JPEGDEC::open` would pull the vendored decoder into the host target and still call the same four callbacks; the contract that regressed is the callback signature/handle pairing, which the direct test exercises without extra build weight. |
+| 5 | Test the four callbacks directly, plus one `JPEGDEC::open()` parse check, not the full decode pipeline. | **KISS** | The direct callback assertions pin the handle contract with no decoder in the loop; the vendored JPEGDEC is only a single host TU (`jpegdec_impl.cpp`), so opening the fixture through it adds one cheap test for the real consumer's `JPEGInit` path without compiling the image engine. A full `decode()` pipeline check would drag in the framebuffer stack for no contract gain. |
 | 6 | Leave the PNG/GIF/BMP `HalFile*` files alone. | **KISS** / scope discipline | Routing them through a shared typed accessor would be DRY-er, but they are each already consistent and their own handle types are identical (`HalFile*`); widening the diff to touch three working converters risks unrelated regressions for no bug fix. |
 
 ### Why `void*` cannot be type-checked at the JPEGDEC boundary
