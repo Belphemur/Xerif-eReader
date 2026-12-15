@@ -289,3 +289,29 @@ TEST(HeapParkedRespawnTest, WaitsForFloorRecoveryAndTaskExit) {
   // Task gone and floor recovered: the pending trigger may respawn.
   EXPECT_TRUE(fibp::heapParkedRespawnReady(true, false, true));
 }
+
+// ── Params-publish re-arm policy (2026-12-14 latch review r5) ──────────────
+
+TEST(ShouldRearmAfterPublishTest, LiveWorkerReplansItself) {
+  // A running worker that is not exiting on a timeout replans under the new
+  // generation; clearing the dedup would spawn a redundant second task.
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(/*published=*/true, /*fired=*/true, /*taskRunning=*/true,
+                                             /*timeoutExit=*/false));
+}
+
+TEST(ShouldRearmAfterPublishTest, ExitedWorkerRearms) {
+  EXPECT_TRUE(fibp::shouldRearmAfterPublish(true, true, /*taskRunning=*/false, /*timeoutExit=*/false));
+}
+
+TEST(ShouldRearmAfterPublishTest, TimeoutExitRearmsWhileRunning) {
+  // A timed-out worker exits instead of replanning: a successful publish that
+  // lands while it is still running_=true must still clear the dedup.
+  EXPECT_TRUE(fibp::shouldRearmAfterPublish(true, true, /*taskRunning=*/true, /*timeoutExit=*/true));
+}
+
+TEST(ShouldRearmAfterPublishTest, RequiresPublishedAndFired) {
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(/*published=*/false, true, false, false));
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(false, true, true, true));
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(true, /*fired=*/false, false, false));
+  EXPECT_FALSE(fibp::shouldRearmAfterPublish(true, false, true, true));
+}

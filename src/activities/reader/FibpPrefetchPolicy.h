@@ -124,6 +124,15 @@ inline bool heapParkedRespawnReady(const bool heapParked, const bool taskRunning
   return !heapParked || (!taskRunning && floorClear);
 }
 
+// Re-arm policy for a successful params publish (notifyGeneration): clear the
+// spawn dedup and try to respawn only when no live worker will replan under the
+// new generation itself — i.e. the task is already gone OR it is exiting on a
+// params-publish timeout (it will not return to the loop and replan).
+inline bool shouldRearmAfterPublish(const bool published, const bool fired, const bool taskRunning,
+                                    const bool timeoutExit) {
+  return published && fired && (!taskRunning || timeoutExit);
+}
+
 }  // namespace fibp
 }  // namespace book
 }  // namespace freeink

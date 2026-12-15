@@ -157,6 +157,10 @@ class FibpPrefetchWorker {
   // can respawn it; a missed params publish is abandoned after 500 ms.
   static constexpr uint32_t kHeapFloorMaxWaitMs = 5000;
   static constexpr uint32_t kParamsPublishMaxWaitMs = 500;
+  // Short bounded mutex take for the timeout-exit verification (the wait
+  // budget is already spent; this only closes the race with a publish landing
+  // between the last check and the timeout latch).
+  static constexpr uint32_t kParamsPublishVerifyMs = 20;
 
  private:
   static void taskTrampoline(void* arg);
@@ -232,6 +236,13 @@ class FibpPrefetchWorker {
   // can only time out again. Cleared by a successful notifyGeneration publish,
   // begin() and cancel().
   std::atomic<bool> publishStale_{false};
+  // Set by the worker once waitForParamsPublished() decides TimedOut (before
+  // its final verification), cleared when that verification still sees the
+  // publish landed, on exit, begin() and cancel(). While it holds the task is
+  // committed to exit without replanning: notifyGeneration() treats a publish
+  // as re-arm-worthy even with running_=true, and ensureTask() refuses to
+  // report "running" (so a trigger is not deduped away for an exiting task).
+  std::atomic<bool> timeoutExit_{false};
   std::atomic<uint16_t> resumeSpine_{fibp::kNoChapter};  // reader-requested partial resume claim
   SemaphoreHandle_t exitedSem_ = nullptr;                // worker gives before self-delete
   SemaphoreHandle_t paramsMux_ = nullptr;                // guards params_ scalar swaps

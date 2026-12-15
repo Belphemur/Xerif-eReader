@@ -269,6 +269,7 @@ bool FibpPrefetchWorker::begin(const BeginContext& ctx) {
   cancel_.store(false, std::memory_order_release);
   heapParked_.store(false, std::memory_order_release);
   publishStale_.store(false, std::memory_order_release);
+  timeoutExit_.store(false, std::memory_order_release);
   snprintf(epubPath_, sizeof(epubPath_), "%s", ctx.epubPath);
   snprintf(cacheDir_, sizeof(cacheDir_), "%s", ctx.cacheDir);
   snprintf(familyName_, sizeof(familyName_), "%s", ctx.familyName);
@@ -345,6 +346,10 @@ bool FibpPrefetchWorker::ensureTask() {
   // wait timed out) blocks respawns until a later publish lands: a worker
   // under the old paramGen_ can only time out again.
   if (publishStale_.load(std::memory_order_acquire)) return false;
+  // A task committed to a timeout exit will not replan: do not report it as
+  // running (the caller would record the trigger dedup and lose it). The exit
+  // tail clears timeoutExit_; the next trigger respawns.
+  if (timeoutExit_.load(std::memory_order_acquire)) return false;
   // Respawn the worker task after a self-exit ("fully indexed") so a later
   // chapter entry or settings change can index again. When a task could
   // still exist, its exit semaphore is consumed (not replaced) first, so
@@ -493,15 +498,16 @@ void FibpPrefetchWorker::notifyGeneration(const uint32_t generation, const Layou
   if (paramsMux_ != nullptr && xSemaphoreTake(paramsMux_, pdMS_TO_TICKS(kJoinTimeoutMs)) == pdTRUE) {
     copyScalarParams(pods);
     paramGen_ = generation;
+    // Clear the stale latch under the same mutex as the publish: the timeout
+    // verification in waitForParamsPublished() takes this mutex before
+    // latching, so an obsolete timeout can never clobber a landed publish.
+    publishStale_.store(false, std::memory_order_release);
     xSemaphoreGive(paramsMux_);
     published = true;
   } else {
     LOG_ERR("PREF", "Params publish timed out — worker idles until republished");
+    publishStale_.store(true, std::memory_order_release);
   }
-  // A failed publish latches publishStale_ (ensureTask() refuses respawns
-  // until the next successful publish re-arms the worker); a successful one
-  // clears it.
-  publishStale_.store(!published, std::memory_order_release);
   // Respawn after a "fully indexed" self-exit so later settings changes can
   // re-index under the new generation (see ensureTask()) — but only when a
   // threshold event had actually fired: a generation change alone must not
@@ -509,11 +515,18 @@ void FibpPrefetchWorker::notifyGeneration(const uint32_t generation, const Layou
   // Re-arm the spawn dedup so the same spine can fire again under the new
   // generation.
   const bool fired = lastPrefetchFiredSpine_.load(std::memory_order_acquire) != fibp::kNoChapter;
-  // Re-arm the spawn dedup only when no task is running AND the publish
-  // landed: a live task replans under the new generation and rebuilds the
-  // window itself, and a worker respawned under a stale paramGen_ can only
-  // time out and park again (the next successful publish re-arms).
-  if (published && fired && !running_.load(std::memory_order_acquire)) {
+  // Re-arm the spawn dedup only when no task will replan under this publish
+  // AND the publish landed: a live worker replans itself, a worker exiting on
+  // the params-publish timeout does not (without this it would exit with the
+  // dedup still set and suppress same-chapter prefetch until another recovery
+  // event), and a worker respawned under a stale paramGen_ can only time out
+  // and park again (the next successful publish re-arms).
+  // Load timeoutExit_ BEFORE running_: the exit tail clears timeoutExit_
+  // after dropping running_ (release stores), so observing timeoutExit_ ==
+  // false guarantees the subsequent acquire load of running_ sees that exit.
+  const bool timeoutExit = timeoutExit_.load(std::memory_order_acquire);
+  const bool running = running_.load(std::memory_order_acquire);
+  if (fibp::shouldRearmAfterPublish(published, fired, running, timeoutExit)) {
     lastPrefetchFiredSpine_.store(fibp::kNoChapter, std::memory_order_release);
     ensureTask();
   }
@@ -564,6 +577,7 @@ bool FibpPrefetchWorker::cancel() {
     paramsMux_ = nullptr;
   }
   task_ = nullptr;
+  timeoutExit_.store(false, std::memory_order_release);
   // Release the session-persistent stack back to the DRAM heap (dram-x3
   // Finding 1). Safe even if the self-deleted task is still on the kernel's
   // termination list: the idle reap of a static task only unlinks the TCB
@@ -787,6 +801,9 @@ void FibpPrefetchWorker::run() {
   building_.store(fibp::kNoChapter, std::memory_order_release);
   parked_.store(false, std::memory_order_release);
   running_.store(false, std::memory_order_release);
+  // Cleared AFTER running_ drops: a publish racing this exit sees either
+  // running_=false or timeoutExit_=true (both re-arm), never neither.
+  timeoutExit_.store(false, std::memory_order_release);
   task_ = nullptr;
   if (exitedSem_ != nullptr) xSemaphoreGive(exitedSem_);
   vTaskDelete(nullptr);
@@ -854,7 +871,58 @@ FibpPrefetchWorker::ParamsWait FibpPrefetchWorker::waitForParamsPublished(const 
     if (fibp::shouldParkWorkerAfterWait(millis() - waitStartMs, kParamsPublishMaxWaitMs)) break;  // TimedOut
     vTaskDelay(pdMS_TO_TICKS(kPageDelayMs));
   }
-  if (outcome == ParamsWait::TimedOut) publishStale_.store(true, std::memory_order_release);
+  if (outcome == ParamsWait::TimedOut) {
+    // Declare the exit intent BEFORE the final verification: any publish that
+    // lands after the verification must see timeoutExit_ and re-arm the dedup
+    // (a timed-out worker exits without replanning).
+    timeoutExit_.store(true, std::memory_order_release);
+    // Re-take the mutex (short, bounded — never loop the wait) and re-check
+    // paramGen_: notifyGeneration() can publish between the last failed check
+    // above and this latch, and an obsolete timeout must not clobber a
+    // successful publication. Only latch publishStale_ when the publish for
+    // THIS generation truly never landed.
+    bool landed = false;
+    bool superseded = false;
+    if (paramsMux_ != nullptr) {
+      if (xSemaphoreTake(paramsMux_, pdMS_TO_TICKS(kParamsPublishVerifyMs)) == pdTRUE) {
+        landed = (paramGen_ == gen);
+        if (!landed) {
+          // A newer generation already published (or is landing) supersedes
+          // this timeout: never latch current params stale for it.
+          if (gen_.load(std::memory_order_acquire) != gen) {
+            superseded = true;
+          } else {
+            publishStale_.store(true, std::memory_order_release);
+          }
+        }
+        xSemaphoreGive(paramsMux_);
+      } else if (gen_.load(std::memory_order_acquire) != gen) {
+        // Take failed while a newer generation landed: obsolete timeout.
+        superseded = true;
+      }
+      // Take failed on the same generation: notifyGeneration() is inside the
+      // mutex and will either publish (clearing the latch) or latch stale
+      // itself — do not clobber either.
+    } else {
+      landed = (paramGen_ == gen);
+      if (!landed) {
+        if (gen_.load(std::memory_order_acquire) != gen) {
+          superseded = true;
+        } else {
+          publishStale_.store(true, std::memory_order_release);
+        }
+      }
+    }
+    if (landed) {
+      outcome = ParamsWait::Published;
+      timeoutExit_.store(false, std::memory_order_release);
+    } else if (superseded) {
+      // Let the run loop continue under the newer generation instead of
+      // exiting on an obsolete timeout.
+      outcome = ParamsWait::Abandoned;
+      timeoutExit_.store(false, std::memory_order_release);
+    }
+  }
   parked_.store(false, std::memory_order_release);
   return outcome;
 }
