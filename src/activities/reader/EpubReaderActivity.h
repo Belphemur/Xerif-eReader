@@ -792,11 +792,12 @@ class EpubReaderActivity final : public ReaderActivity {
   // 2026-12-14-auto-sleep-timeout-latch.md §4.A). The worker self-exits once
   // every spine has been attempted, so this is bounded.
   bool preventAutoSleep() override;
-  // Timeout sleep action gate: the reader's background indexing is not a
-  // session that must survive the timeout (ADR decision log: auto-sleep
-  // during an in-progress build is allowed). It only cancels and joins the
-  // SD-reading workers first (SDCard::shutdown contract) and defers the
-  // sleep when a join times out.
+  // Timeout sleep action gate: auto page turn is reading without input, so it
+  // must not trip the sleep timeout (upstream #4636). The reader's background
+  // indexing is not a session that must survive the timeout (ADR decision log:
+  // auto-sleep during an in-progress build is allowed). It only cancels and
+  // joins the SD-reading workers first (SDCard::shutdown contract) and defers
+  // the sleep when a join times out.
   bool autoSleepAllowed() override;
 
   ScreenshotInfo getScreenshotInfo() const override;

@@ -3189,6 +3189,8 @@ void EpubReaderActivity::onReturnFromEndOfBook() {
 // The look-ahead never builds next to the radio. While the radio is stopped for a build it runs to
 // the end of the chapter, so the radio comes back with no parser alive.
 bool EpubReaderActivity::preventAutoSleep() {
+  // Auto page turn is reading without input (upstream #4636).
+  if (automaticPageTurnActive) return true;
 #if defined(CROSSPOINT_TTF_READER)
   // Live background builds are real work: the input-idle governor would
   // otherwise drop to LOW_POWER_FREQ mid-index (measured: 2.6 s/page spine
@@ -3214,6 +3216,8 @@ bool EpubReaderActivity::preventAutoSleep() {
 // (the deadline stays expired so the loop retries) and keeps ownership of
 // the worker for the next attempt. onExit() then finds the workers stopped.
 bool EpubReaderActivity::autoSleepAllowed() {
+  // Auto page turn must not trip the sleep timeout (upstream #4636).
+  if (automaticPageTurnActive) return false;
 #if defined(CROSSPOINT_TTF_READER)
   if (fibpWorker_ != nullptr) {
     if (!fibpWorker_->cancel()) {

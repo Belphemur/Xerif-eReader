@@ -162,7 +162,12 @@ namespace {
 // v80: Small caps measure with a smaller font size when one exists.
 // v81: Sparse justified lines stay ragged and added stretch is capped at twice the
 //      line's scaled natural space; cached word positions change.
-constexpr uint8_t SECTION_FILE_VERSION = 81;
+// v82: Support final shaping of Arabic ae (U+06D5) (upstream #3333, its v81).
+//      Both parents consumed v81 for different changes (the fork: justify
+//      stretch cap; upstream: Arabic ae shaping), so the merged layout is
+//      max(81, 81) + 1 = v82 per the version-collision rule and both parents'
+//      v81 caches are invalidated.
+constexpr uint8_t SECTION_FILE_VERSION = 82;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -179,7 +184,7 @@ constexpr uint8_t SECTION_FILE_INCOMPLETE_VERSION = 0;
 // format version, so a stale-format partial otherwise passes the header check and
 // only fails (noisily, via the block-decode error path) when a page is loaded.
 // Derived so the pairing can't be forgotten: 0xFE for v28, 0xFD for v29, ...,
-// 0xC9 for v81. Stale v80 partial files therefore fail the header check too.
+// 0xC8 for v82. Stale v81 partial files therefore fail the header check too.
 constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xFE - (SECTION_FILE_VERSION - 28);
 constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(bool) + sizeof(uint8_t) +
                                  sizeof(uint16_t) + sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) +
