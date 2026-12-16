@@ -15,6 +15,7 @@
 #include "activities/reader/DictionaryDefinitionActivity.h"
 #include "components/CatalogScreens.h"
 #include "components/UITheme.h"
+#include "util/DetailsCoverPolicy.h"
 #include "util/DictHtmlPages.h"
 #include "util/HtmlToPlainText.h"
 
@@ -158,17 +159,21 @@ void DetailsActivity::buildScreen(UiScreen& screen) {
   const int16_t line = uiTarget.lineHeight(theme.bodyText.font);
 
   fui::PublicationPageProps& props = pageProps;
+  coverRect = fui::Rect{};
   props.book.title = asPtr(spec.title);
   props.book.author = asPtr(spec.author);
   props.book.series = asPtr(spec.source);  // the series slot is just a hero line
   props.book.titleText = theme.bodyText;
   props.book.detailText = theme.bodyText;
   props.book.seriesLines = 1;
-  if (spec.showCover) {
+  const auto coverMode = detailsCoverMode(spec.showCover, !spec.coverPath.empty(), coverDecodeFailed);
+  if (coverMode != DetailsCoverMode::TextOnly) {
     // Component default hero height, sized for the cover.
     props.book.coverPainter = &DetailsActivity::paintCover;
     props.book.coverPainterUserData = this;
   } else {
+    props.book.coverPainter = nullptr;
+    props.book.coverPainterUserData = nullptr;
     props.book.coverSize = fui::Size{0, 0};  // text-only hero
     props.book.titleLines = 2;
     props.book.authorLines = 1;
@@ -223,9 +228,18 @@ void DetailsActivity::render(RenderLock&&) {
   if (needsLayout()) return;
 
   if (coverRect.width > 0 && coverRect.height > 0) {
+    bool drawn = false;
     if (ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(spec.coverPath)) {
       RenderConfig cfg{coverRect.x, coverRect.y, coverRect.width, coverRect.height};
-      decoder->decodeToFramebuffer(spec.coverPath, renderer, cfg);
+      drawn = decoder->decodeToFramebuffer(spec.coverPath, renderer, cfg);
+    }
+    if (!drawn) {
+      // Latch once; the next paint uses the text-only layout instead of
+      // showing (and repeatedly repainting) a blank cover rectangle.
+      coverDecodeFailed = true;
+      LOG_INF("DETAILS", "Cover decode failed; using text-only layout");
+      requestUpdate();
+      return;
     }
   }
 
