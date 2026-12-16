@@ -196,6 +196,7 @@ add_subdirectory(font_manifest_reader)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
+add_subdirectory(ota_version)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"

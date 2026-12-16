@@ -19,6 +19,11 @@
 #include "OtaJson.h"
 #include "OtaSignature.h"
 #include "OtaSlots.h"
+// Upstream #4827 extracted the semver comparison into a header-only helper;
+// adopted for the "2.1.0-dev upgrades to 2.1.0" class (dev/pre-release stamps
+// are strictly older than the same-base stable tag). otaIsVersionNewer below
+// stays the single compare entry point for the release path.
+#include "OtaVersion.h"
 
 namespace {
 // This fork (Xerif) publishes its firmware as GitHub releases on the
@@ -194,13 +199,15 @@ OtaUpdater::OtaUpdaterError OtaUpdater::fetchAndVerifyManifest(const std::string
 }
 
 bool OtaUpdater::isUpdateNewer() const {
-  if (!updateAvailable || latestVersion.empty() || latestVersion == CROSSPOINT_VERSION) {
+  if (!updateAvailable || latestVersion.empty()) {
     return false;
   }
-
   // Compares only the leading N.N.N segments: the release tag is
   // "v"-prefixed and the running version carries a per-board suffix
-  // ("1.8.0-x4pro"), which must not feed sscanf.
+  // ("1.8.0-x4pro"), which must not feed sscanf. Equal triples with a
+  // pre-release current ("-rc", "-dev-...") count the stable tag as newer
+  // (upstream #4827's fix, adopted); a plain same-version match returns false
+  // via the helper.
   return otaIsVersionNewer(CROSSPOINT_VERSION, latestVersion.c_str());
 }
 
