@@ -755,6 +755,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // the settings store.
   bool sleepCoverCroppedForCache() const;
   int getProgressBasisPoints() const override;
+  // On the book's last page, with its chapter fully laid out (a partial layout's page total is an estimate).
+  bool onLastPageOfBook() const;
+  // The book percent at the end of the current page: as the status bar and toolbar show it.
+  int pageEndPercent() const;
   void renderBook() override;
   void onEndOfBookRendered() override;
 

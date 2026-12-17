@@ -1477,7 +1477,9 @@ bool EpubReaderActivity::backgroundBuildTick() {
       pendingPageJump.reset();
       repositioned = true;
     }
-    if (applyDeferredReposition() || repositioned) {
+    // A finished layout can confirm the book's last page: redraw so the
+    // status bar/toolbar show its 100% end-of-page percent.
+    if (applyDeferredReposition() || repositioned || onLastPageOfBook()) {
       requestUpdate();
       return true;
     }
@@ -7018,7 +7020,9 @@ void EpubReaderActivity::renderStatusBar() const {
   const float pageCount =
       section ? section->estimatedTotalPages() : (cachedChapterTotalPageCount > 0 ? cachedChapterTotalPageCount : 1);
   const float sectionChapterProg = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) : 0;
-  const float bookProgress = epub ? (epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100) : 0;
+  const float bookProgress = !epub     ? 0
+                             : section ? static_cast<float>(pageEndPercent())
+                                       : epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100;
 
   std::string title;
   int textYOffset = 0;
@@ -7581,14 +7585,20 @@ void EpubReaderActivity::renderOverlay() {
     // Legacy reads the Section; the TTF path reads its position mirrors.
     const int pageCount = section ? section->estimatedTotalPages() : cachedChapterTotalPageCount;
     const int chapterCurrentPage = section ? section->currentPage + 1 : nextPageNumber + 1;
-    const float chapterProgress =
-        pageCount > 0 ? static_cast<float>(chapterCurrentPage) / static_cast<float>(pageCount) : 0.0f;
-    const float bookProgress = epub->calculateProgress(currentSpineIndex, chapterProgress);
-    pageInfo = std::to_string(chapterCurrentPage) + "/" + std::to_string(pageCount) + "   " +
-               std::to_string(clampPercent(static_cast<int>(bookProgress * 100.0f + 0.5f))) + "%";
+    int percent = 0;
+    if (section) {
+      percent = pageEndPercent();
+    } else {
+      const float chapterProgress =
+          pageCount > 0 ? static_cast<float>(chapterCurrentPage) / static_cast<float>(pageCount) : 0.0f;
+      const float bookProgress = epub->calculateProgress(currentSpineIndex, chapterProgress);
+      percent = clampPercent(static_cast<int>(bookProgress * 100.0f + 0.5f));
+    }
+    pageInfo =
+        std::to_string(chapterCurrentPage) + "/" + std::to_string(pageCount) + "   " + std::to_string(percent) + "%";
     model.chapterTitle = chapterTitle.c_str();
     model.pageInfo = pageInfo.c_str();
-    model.progressPermille = static_cast<int>(bookProgress * 1000.0f + 0.5f);
+    model.progressPermille = percent * 10;
     toolbarUi->setModel(model);
     toolbarUi->render();
     return;
@@ -8542,11 +8552,29 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
   return info;
 }
 
+bool EpubReaderActivity::onLastPageOfBook() const {
+  if (!epub || !section || section->isBuilding() || section->isPartial()) return false;
+  const int total = section->estimatedTotalPages();
+  return currentSpineIndex == epub->getSpineItemsCount() - 1 && total > 0 && section->currentPage >= total - 1;
+}
+
+int EpubReaderActivity::pageEndPercent() const {
+  if (!epub || !section) return 0;
+  const int total = section->estimatedTotalPages();
+  const float chapterEnd =
+      total > 0 ? std::clamp(static_cast<float>(section->currentPage + 1) / static_cast<float>(total), 0.0f, 1.0f)
+                : 0.0f;
+  // Rounding must not report a book finished before its last page.
+  if (onLastPageOfBook()) return 100;
+  return std::clamp(static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterEnd) * 100.0f + 0.5f), 0, 99);
+}
+
 int EpubReaderActivity::getProgressBasisPoints() const {
   if (isAtEndOfBook()) return 10000;
   if (!epub || !section || epub->getBookSize() == 0) return getProgressPercent() * 100;
   const int totalPages = section->estimatedTotalPages();
   if (totalPages <= 0) return getProgressPercent() * 100;
+  if (onLastPageOfBook()) return 10000;
   const float chapterProgress = static_cast<float>(section->currentPage) / static_cast<float>(totalPages);
   const int basisPoints =
       static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterProgress) * 10000.0f + 0.5f);
