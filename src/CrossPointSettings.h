@@ -522,6 +522,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Restore the saved on/off state after a normal boot or wake. Brightness and
   // warmth are always remembered even when this is disabled.
   uint8_t frontlightRestoreOnWake = 1;
+  // Slide along the left/right screen edge to set frontlight brightness/warmth.
+  uint8_t edgeLightSwipes = 0;
   // Touch side-swipe gestures for frontlight control: left edge adjusts color
   // temperature, right edge adjusts brightness. Gated at compile time to
   // boards with FREEINK_CAP_FRONTLIGHT. Disableable per-device.

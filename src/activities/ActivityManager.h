@@ -16,6 +16,7 @@
 #include "MappedInputManager.h"
 #include "activities/NetworkMode.h"
 #include "settings/SettingsSection.h"
+#include "util/EdgeLightSlide.h"
 #include "util/ScreenshotInfo.h"
 
 #ifdef READING_STATS_ENABLED
@@ -61,6 +62,9 @@ class ActivityManager {
   frontlight::SwipeGesture frontlightSwipe;
   std::vector<std::unique_ptr<Activity>> stackActivities;
   std::unique_ptr<Activity> currentActivity;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  EdgeLightSlide edgeLightSlide;
+#endif
 
   void exitActivity(const RenderLock& lock);
 

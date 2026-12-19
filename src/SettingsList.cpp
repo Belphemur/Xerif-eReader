@@ -184,6 +184,10 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
                             StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
                            "previousPageGesture", StrId::STR_CAT_CONTROLS));
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+    emit(SettingInfo::Toggle(StrId::STR_EDGE_LIGHT_SWIPES, &CrossPointSettings::edgeLightSwipes, "edgeLightSwipes",
+                             StrId::STR_CAT_CONTROLS));
+#endif
   }
   emit(SettingInfo::Enum(StrId::STR_TOUCH_LONG_PRESS, &CrossPointSettings::touchLongPressAction,
                          {StrId::STR_DICTIONARY, StrId::STR_IGNORE, StrId::STR_FOOTNOTES}, "touchLongPressAction",
