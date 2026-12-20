@@ -21,7 +21,7 @@ for signature, following in (
     ("MappedInputManager::Button MappedInputManager::mapScreenDirection(", "bool MappedInputManager::mapButton("),
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
     ("bool MappedInputManager::edgeSnapshot(", "uint8_t MappedInputManager::edgeCountSnapshot("),
-    ("template <typename Probe>\nbool MappedInputManager::mapButtonWith(", "bool MappedInputManager::hasTouch("),
+    ("template <typename Probe>\nbool MappedInputManager::mapButtonWith(", "bool MappedInputManager::rawInputPriority("),
     ("void MappedInputManager::resolvePowerDoubleClickWindow(", "bool MappedInputManager::isPowerClickHoldCandidate("),
     ("bool MappedInputManager::isPowerClickHoldCandidate(", "bool MappedInputManager::consumePowerDoubleClick("),
     ("bool MappedInputManager::consumePowerConfirmPress(", "bool MappedInputManager::wasPowerConfirmClick("),

@@ -532,8 +532,6 @@ constexpr unsigned long TOUCH_DOWN_SELECT_DELAY_MS = 90;
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
 }  // namespace
 
-bool MappedInputManager::hasTouch() const { return gpio.hasTouch(); }
-
 bool MappedInputManager::rawInputPriority() {
   // Snapshot masks, not gpio.wasAny*: in async mode the SDK's pending
   // counts are empty once update()'s snapshot consumed the edges (report-

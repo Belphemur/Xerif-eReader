@@ -170,7 +170,14 @@ class HalGPIO {
   // Upstream #4773 touch-INT probe. Always false on Xerif builds: the SDK
   // gesture-park ISR owns the GT911 INT pin and no board here has TMA525C.
   bool consumeTouchEdge();
-  bool hasTouch() const;
+  // Constant false without FREEINK_CAP_TOUCH, so the compiler drops callers' touch branches.
+  bool hasTouch() const {
+#if FREEINK_CAP_TOUCH
+    return inputMgr.hasTouch();
+#else
+    return false;
+#endif
+  }
   // Capacitive Home key reported by the touch controller (X4 Pro). The tap
   // event fires on release and excludes a long hold.
   bool hasHomeKey() const;

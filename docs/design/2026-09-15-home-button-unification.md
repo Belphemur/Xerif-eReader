@@ -290,3 +290,9 @@ There is no settings-loader host test because no home-button state is migrated.
 - **2026-09-15 — historical docs.** Older design documents naming `HOME_ACT_*`, `HomeTapTracker`,
   or `longPressMenuFunction` are historical records. This document supersedes them; their stale
   terminology is not rewritten, but removed code must not leave live docs behind.
+- **2026-12-20 — upstream #4852 merge keeps the catalog ungated.** Upstream wrapped the Home
+  Button labels and Settings rows/screen in `#if FREEINK_CAP_TOUCH` ("only touch builds have the
+  Home key"). The fork's Confirm-hold surface on `FREEINK_CAP_MENU_BUTTON` boards still needs
+  `HomeButtonSettings.h` labels, `SettingAction::HomeButton`, `HomeButtonSettingsActivity`, and the
+  Settings rows, so those gates are omitted; `test/test_i18n_build_conditions.py` asserts
+  touch-only stripping with `STR_TOUCH_READER_CONTROLS` instead of `STR_HOME_BUTTON_TAP`.
