@@ -1524,6 +1524,8 @@ void EpubReaderActivity::idlePrewarmTick() {
   float nx = 0.0f;
   float ny = 0.0f;
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 ||
+      // Touchless builds compile gpio.hasTouch() to a constant false (upstream #4852).
+      // cppcheck-suppress knownConditionTrueFalse
       (gpio.hasTouch() && gpio.isTouchHeldAt(nx, ny))) {
     return;
   }

@@ -1288,6 +1288,8 @@ void setup() {
   // full-screen list. Seeded before the load: fromJson() falls back to the
   // in-memory value only when the file carries no readerMenuStyle key, so a
   // user's saved choice (either style) still wins.
+  // Touchless builds compile gpio.hasTouch() to a constant false (upstream #4852).
+  // cppcheck-suppress knownConditionTrueFalse
   if (gpio.hasTouch()) {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }

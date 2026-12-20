@@ -346,6 +346,8 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
 
 bool MappedInputManager::isNavDirectionSwapped() const {
   const auto orientation = renderer.getOrientation();
+  // Touchless builds compile gpio.hasTouch() to a constant false (upstream #4852).
+  // cppcheck-suppress knownConditionTrueFalse
   return (gpio.hasTouch() || SETTINGS.frontButtonFollowOrientation) &&
          (orientation == GfxRenderer::PortraitInverted || orientation == GfxRenderer::LandscapeCounterClockwise);
 }
@@ -797,6 +799,8 @@ bool MappedInputManager::consumePowerConfirmPress() const {
 }
 
 bool MappedInputManager::wasPowerConfirmClick() const {
+  // Touchless builds compile gpio.hasTouch() to a constant false (upstream #4852).
+  // cppcheck-suppress knownConditionTrueFalse
   if (!gpio.hasTouch() || SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) return false;
   // Wait out the power double-click window before treating the first release
   // as Confirm on every board that classifies doubles (upstream #4494

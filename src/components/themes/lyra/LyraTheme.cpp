@@ -159,6 +159,8 @@ void LyraTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
 }
 
 void LyraTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const {
+  // Touchless builds compile gpio.hasTouch() to a constant false (upstream #4852).
+  // cppcheck-suppress knownConditionTrueFalse
   if (gpio.hasTouch()) {
     return;
   }
