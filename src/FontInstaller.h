@@ -67,8 +67,8 @@ class FontInstaller {
   /// may contain spaces.
   Error deleteTtfFamily(const char* familyName);
 
-  /// Check whether a family name already exists in the registry.
-  bool isFamilyInstalled(const char* familyName) const;
+  /// The installed family with this name, or nullptr. A registry rescan invalidates the pointer.
+  const SdCardFontFamilyInfo* findFamily(const char* familyName) const;
 
  private:
   const SdCardFontRegistry& registry_;

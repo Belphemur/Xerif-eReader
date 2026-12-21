@@ -222,6 +222,6 @@ FontInstaller::Error FontInstaller::deleteFamilyInternal(const char* familyName,
   return Error::OK;
 }
 
-bool FontInstaller::isFamilyInstalled(const char* familyName) const {
-  return registry_.findFamily(familyName) != nullptr;
+const SdCardFontFamilyInfo* FontInstaller::findFamily(const char* familyName) const {
+  return registry_.findFamily(familyName);
 }

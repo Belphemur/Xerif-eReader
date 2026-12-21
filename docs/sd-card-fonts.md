@@ -60,6 +60,12 @@ There are three ways to install fonts:
 
 3. Insert the SD card and power on your CrossPoint reader
 
+**Manage Fonts** lists the catalog's downloadable families and manages their
+family folders. It shows a family as installed when its files are present,
+offers an update when they differ, and deletes the family folder. A font file
+copied directly into the SD card root (outside a family folder) is ignored by
+the reader; put manually copied fonts in family folders as shown above.
+
 ## Menu Fonts
 
 Choose a font under **Settings > Display > UI Font**, below **UI Theme**.

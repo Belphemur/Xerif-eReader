@@ -514,11 +514,14 @@ bool FontDownloadActivity::parseManifest(const uint8_t* manifestData, size_t man
     }
     family.fileCount = fileEntryCount_ - family.fileStart;
 
-    family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
+    const auto* localFamily = fontInstaller_.findFamily(str(family.name));
+    family.installed = localFamily != nullptr;
 
     // Detect updates by comparing manifest file sizes with files on disk.
     // Not a checksum, but a size mismatch reliably indicates a rebuild in practice.
-    if (family.installed) {
+    // The legacy registry is .cpfont-only on the fork; native TTF families are
+    // managed separately by TtfFontDownloadActivity (CROSSPOINT_TTF_READER).
+    if (localFamily) {
       for (uint32_t i = 0; i < family.fileCount; i++) {
         const ManifestFile& file = files_[family.fileStart + i];
         char path[128];
@@ -898,9 +901,10 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
     RenderLock lock(*this);
     state_ = ERROR;
     errorMessage_ = "Failed to delete font";
+    downloadingFamilyIndex_ = -1;  // Retry reloads the list instead of downloading
   } else {
     sdFontSystem.refreshRegistry();
-    family.installed = false;
+    family.installed = fontInstaller_.findFamily(str(family.name)) != nullptr;
     family.hasUpdate = false;
     // Unlike the other family_ mutations, this one stays in FAMILY_LIST (no
     // state_ transition to hang the rebuild off), so it must set the flag
