@@ -519,6 +519,8 @@ class GfxRenderer {
   void copyGrayscaleLsbBuffers(const uint8_t* plane) const;
   void copyGrayscaleMsbBuffers(const uint8_t* plane) const;
   void displayGrayBuffer() const;
+  // idleWork: see HalDisplay::displayGrayBuffer().
+  void displayGrayBuffer(void (*idleWork)(void* ctx), void* ctx) const;
   // Active input encoding, used when drawing monochrome overlays into planes.
   bool grayPlanesAreAbsolute() const { return absoluteGrayPlanes; }
   // B/W pass: draw 2-bit image pixels as a 2x2 ordered dither instead of

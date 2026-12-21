@@ -3297,6 +3297,11 @@ void GfxRenderer::displayGrayBuffer() const {
   absoluteGrayPlanes = false;
 }
 
+void GfxRenderer::displayGrayBuffer(void (*idleWork)(void* ctx), void* ctx) const {
+  display.displayGrayBuffer(fadingFix, idleWork, ctx);
+  absoluteGrayPlanes = false;
+}
+
 void GfxRenderer::setRenderMode(RenderMode mode) {
   if (mode == BW && absoluteGrayPlanes) {
     display.cleanupGrayscaleBuffers(nullptr);  // cancel an unfinished absolute pass
