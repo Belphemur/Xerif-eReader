@@ -6,6 +6,7 @@ add_executable(ZipFileCacheTest
   ${REPO_ROOT}/lib/ImageBake/ImageBakeCache.cpp
   ${REPO_ROOT}/lib/ImageBake/CoverCache.cpp
   ${REPO_ROOT}/lib/Epub/Epub/Section.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/AnchorTextOffset.cpp
   ${REPO_ROOT}/lib/Epub/Epub/BookMetadataCache.cpp
   ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
   ${REPO_ROOT}/lib/Epub/Epub/hyphenation/HyphenationCommon.cpp
