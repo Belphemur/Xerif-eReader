@@ -1,6 +1,7 @@
 #pragma once
 #include <HalStorage.h>
 #include <Memory.h>
+#include <PathIndexEntry.h>
 
 #include <deque>
 #include <functional>
@@ -34,23 +35,6 @@ class ZipFile {
     uint16_t totalEntries;
     bool isSet;
   };
-
-  // Target for batch uncompressed size lookup (sorted by hash, then len)
-  struct SizeTarget {
-    uint64_t hash;   // FNV-1a 64-bit hash of normalized path
-    uint16_t len;    // Length of path for collision reduction
-    uint16_t index;  // Caller's index (e.g. spine index)
-  };
-
-  // FNV-1a 64-bit hash computed from char buffer (no std::string allocation)
-  static uint64_t fnvHash64(const char* s, size_t len) {
-    uint64_t hash = 14695981039346656037ull;
-    for (size_t i = 0; i < len; i++) {
-      hash ^= static_cast<uint8_t>(s[i]);
-      hash *= 1099511628211ull;
-    }
-    return hash;
-  }
 
  private:
   const std::string& filePath;
@@ -98,9 +82,9 @@ class ZipFile {
   // the local cache is empty; the next loadAllFileStatSlims() rebuilds it.
   FileStatSlimCache takeFileStatSlimCache() { return std::move(fileStatSlimCache); }
   // Batch lookup: scan ZIP central dir once and fill sizes for matching targets.
-  // targets must be sorted by (hash, len). sizes[target.index] receives uncompressedSize.
+  // targets hold normalized paths and must be sorted. sizes[target.index] receives uncompressedSize.
   // Returns number of targets matched.
-  int fillUncompressedSizes(std::deque<SizeTarget>& targets, std::deque<uint32_t>& sizes);
+  int fillUncompressedSizes(std::deque<PathIndexEntry>& targets, std::deque<uint32_t>& sizes);
   // Due to the memory required to run each of these, it is recommended to not preopen the zip file for multiple
   // These functions will open and close the zip as needed
   uint8_t* readFileToMemory(const char* filename, size_t* size = nullptr, bool trailingNullByte = false);

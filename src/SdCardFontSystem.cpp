@@ -1,6 +1,7 @@
 #include "SdCardFontSystem.h"
 
 #include <EpdFontFamily.h>
+#include <Fnv1a.h>
 #include <GfxRenderer.h>
 #include <HalMemory.h>
 #include <IndicScripts.h>
@@ -377,13 +378,8 @@ int SdCardFontSystem::resolveVariant(const int fontId, const float scale) {
 // run for a registered SD reader font, which native-TTF boards never have.
 #if !defined(CROSSPOINT_TTF_READER)
 int SdCardFontSystem::variantFontId(const int readerFontId, const uint8_t pointSize) {
-  uint32_t hash = 2166136261u;
-  for (int shift = 0; shift < 32; shift += 8) {
-    hash ^= static_cast<uint8_t>(static_cast<uint32_t>(readerFontId) >> shift);
-    hash *= 16777619u;
-  }
-  hash ^= pointSize;
-  hash *= 16777619u;
+  uint32_t hash = fnv1a::hash(&readerFontId, sizeof(readerFontId));
+  hash = fnv1a::hash(&pointSize, 1, hash);
   hash ^= 0x56415200u;  // "VAR\0" salt keeps variants apart from reader and UI ids
   const int id = static_cast<int>(hash);
   return id != 0 ? id : 1;
