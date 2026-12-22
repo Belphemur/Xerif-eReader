@@ -2,6 +2,7 @@
 
 #include <Bitmap.h>
 #include <CoverCache.h>
+#include <CoverToBmpConverter.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>

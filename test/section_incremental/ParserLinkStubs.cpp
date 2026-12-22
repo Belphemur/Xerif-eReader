@@ -7,6 +7,7 @@
 //      parser test's `return false` stubs would produce.
 //   2. Hyphenator::setPreferredLanguage() (called from Section::startBuild).
 
+#include <CoverToBmpConverter.h>
 #include <Epub/Page.h>
 #include <Epub/TokenBoundary.h>
 #include <Epub/blocks/ImageBlock.h>
@@ -62,5 +63,6 @@ bool PngToBmpConverter::pngMemToCoverSections(uint8_t*, size_t, Print&, Print&, 
                                               uint16_t&, uint16_t&) {
   return false;
 }
+bool CoverToBmpConverter::coverFileToBmpFile(const std::string&, const std::string&, int, bool, bool) { return false; }
 bool GifToBmpConverter::gifFileToBmpStream(HalFile&, Print&, bool, bool) { return false; }
 bool GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(HalFile&, Print&, int, int) { return false; }

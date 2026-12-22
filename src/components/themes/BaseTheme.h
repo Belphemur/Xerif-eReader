@@ -44,7 +44,6 @@ struct ThemeMetrics {
 
   int contentSidePadding = 0;
   int listRowHeight = 0;
-  int listWithSubtitleRowHeight = 0;
   // FreeInkUI list shape, consumed by uiThemeTokens() for screens rendered
   // through FreeInkApp: the theme supplies geometry and selection style, the
   // uiScale fonts supply the sizes. Plain data by design — the eventual
@@ -61,12 +60,6 @@ struct ThemeMetrics {
   int headerSidePadding = 0;    // title text inset
   int headerUnderlineSize = 0;  // bottom rule thickness (Lyra), 0 = none
   int headerTitleAlign = 0;     // 0 = left, 1 = center, 2 = right (fui::TextAlign order)
-  int headerBatterySide = 0;    // 0 = right edge, 1 = left edge (battery is right on every theme)
-  // Header status positioning is shared across built-in themes (fixed strip);
-  // these legacy metrics no longer determine clock visibility or placement.
-  bool headerShowsClock = true;
-  // Ignored: the clock slot is fixed top-left on every theme.
-  bool headerClockCentered = false;
   int menuRowHeight = 0;
   int menuSpacing = 0;
 
@@ -99,7 +92,6 @@ struct ThemeMetrics {
   bool keyboardCenteredText = false;
   int keyboardVerticalOffset = 0;
   int keyboardTextFieldWidthPercent = 0;
-  int keyboardWidthPercent = 0;
 
   float popupTopOffsetRatio = 0.0f;
   int popupMarginX = 0;
@@ -168,7 +160,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .previewHeightPercent = 30,
                                  .contentSidePadding = 20,
                                  .listRowHeight = 30,
-                                 .listWithSubtitleRowHeight = 50,
                                  .listRowGap = 0,
                                  .listRowRadius = 0,
                                  .listInset = 0,
@@ -180,9 +171,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .headerSidePadding = 18,
                                  .headerUnderlineSize = 0,
                                  .headerTitleAlign = 1,  // centered
-                                 .headerBatterySide = 0,
-                                 // Corner clock: a centered clock would collide with the centered title.
-                                 .headerClockCentered = false,
                                  .menuRowHeight = 45,
                                  .menuSpacing = 8,
                                  .tabSpacing = 10,
@@ -206,7 +194,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .keyboardCenteredText = false,
                                  .keyboardVerticalOffset = -13,
                                  .keyboardTextFieldWidthPercent = 85,
-                                 .keyboardWidthPercent = 94,
                                  .popupTopOffsetRatio = 0.075f,
                                  .popupMarginX = 15,
                                  .popupMarginY = 15,

@@ -8,6 +8,7 @@ add_executable(ImageBakeTest
   ${REPO_ROOT}/lib/ImageBake/BlueNoise64.cpp
   ${REPO_ROOT}/lib/ImageBake/CoverCache.cpp
   ${REPO_ROOT}/lib/ImageBake/ImageBakeCache.cpp
+  ${REPO_ROOT}/lib/GfxRenderer/BitmapHelpers.cpp
   ${REPO_ROOT}/lib/GfxRenderer/BmpStreamWriter.cpp
   ${REPO_ROOT}/test/ttf_image_engine/stubs/Stubs.cpp
 )

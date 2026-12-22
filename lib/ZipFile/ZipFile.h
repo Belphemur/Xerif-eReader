@@ -109,9 +109,7 @@ class ZipFile {
     return enumerateFileEntries([&callback](std::string_view path, uint32_t, uint32_t) { callback(path); });
   }
 
-  // Callback receives (path, crc32, compressedSize) for each central-directory
-  // entry. Always scans the central directory: the slim-stat cache does not
-  // hold CRCs.
+  // Callback receives (path, crc32, compressedSize) for each central-directory entry.
   template <typename F>
   bool enumerateFileEntries(F&& callback) {
     const bool wasOpen = isOpen();

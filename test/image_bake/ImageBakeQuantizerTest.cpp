@@ -18,8 +18,6 @@
 #include "ImageBakeQuantizer.h"
 #include "TtfImageCache.h"  // ToneBake4, the reader's production bake
 
-int adjustPixel(const int gray) { return gray; }  // USE_BRIGHTNESS=false today
-
 namespace {
 
 class VectorPrint final : public Print {

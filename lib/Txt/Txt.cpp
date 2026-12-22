@@ -6,6 +6,7 @@
 #include <JpegToBmpConverter.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <PathIndexEntry.h>  // used by BookMetadataCache.h; PlatformIO adds only directly included libraries
 #include <PngToBmpConverter.h>
 #include <Serialization.h>
 #include <Utf8.h>
