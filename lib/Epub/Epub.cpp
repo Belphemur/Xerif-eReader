@@ -1459,10 +1459,17 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
 
   const std::string path = FsHelpers::normalisePath(itemHref);
   if (decryptor && decryptor->isEncrypted(path)) {
+    struct PrintSink {
+      Print& out;
+      bool stopped;
+    } state{out, false};
     auto append = [](void* context, const uint8_t* data, size_t size) {
-      return static_cast<Print*>(context)->write(data, size) == size;
+      auto* target = static_cast<PrintSink*>(context);
+      target->stopped = target->out.write(data, size) != size;
+      return !target->stopped;
     };
-    if (!decryptor->decryptToSink(path, append, &out)) {
+    if (!decryptor->decryptToSink(path, append, &state)) {
+      if (allowEarlyStop && state.stopped) return true;
       LOG_ERR("EBP", "content read failed for %s", path.c_str());
       return false;
     }

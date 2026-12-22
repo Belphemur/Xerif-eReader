@@ -74,6 +74,15 @@ TEST(CheckFileExtension, FirmwarePickerAcceptsAnyBinName) {
   EXPECT_FALSE(FsHelpers::checkFileExtension("firmware.txt"sv, ".bin"));
 }
 
+TEST(NormalizeWebPath, IsAbsoluteWithoutTrailingSlashOrParentReferences) {
+  const auto normalized = [](const char* path) { return std::string(FsHelpers::normalizeWebPath(path).c_str()); };
+  for (const char* root : {"", "/", "//", "..", "/Books/.."}) EXPECT_EQ(normalized(root), "/") << root;
+  for (const char* books : {"Books", "/Books", "/Books/", "//Books//", "/../Books", "/x/../Books/"}) {
+    EXPECT_EQ(normalized(books), "/Books") << books;
+  }
+  EXPECT_EQ(normalized("/Books/a b.epub"), "/Books/a b.epub");
+}
+
 // Sanitizes into a buffer of `size` bytes (at most 64, the size ScreenshotUtil uses).
 std::string sanitize(const char* input, const size_t size = 64) {
   char out[64];
