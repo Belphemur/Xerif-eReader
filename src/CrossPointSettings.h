@@ -13,6 +13,7 @@
 #include "BoardFeatures.h"
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
+#include "util/TapZones.h"
 
 // Forward declaration: the live offset resolver lives in lib/hal/HalTimeZone.cpp
 // (which pulls in the AceTime database). Declaring it here keeps CrossPointSettings.h
@@ -232,17 +233,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 
   enum TOUCH_READER_CONTROLS { TOUCH_READER_OFF = 0, TOUCH_READER_ON = 1, TOUCH_READER_CONTROLS_COUNT };
 
-  // Per-direction reader page-turn gestures. INVERTED_TAP is tap-only; either
-  // direction set to it swaps both directions' shared tap zones (see
-  // ReaderUtils::detectTouchPageTurn).
-  enum PAGE_TURN_GESTURE {
-    TAP_AND_SWIPE = 0,
-    TAP_ONLY = 1,
-    SWIPE_ONLY = 2,
-    INVERTED_TAP = 3,
-    PAGE_TURN_GESTURE_DISABLED = 4,
-    PAGE_TURN_GESTURE_COUNT
-  };
+  // Reader taps live in the tap-zone grid (tapZones). Saves before it kept page
+  // turns in "pageTurnGesture" / "previousPageGesture" (tap, swipe, inverted
+  // tap) and the menu in "tapForReaderMenu"; fromJson migrates them.
 
   // Action for a long press on the reading surface (touch boards only).
   // Persisted uint8_t BY MENU-POSITION INDEX — APPEND ONLY (see appendEnumEmplace).
@@ -252,10 +245,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     TOUCH_LP_FOOTNOTE = 2,
     TOUCH_LONG_PRESS_ACTION_COUNT
   };
-
-  // How the reader menu opens on touch boards. Persisted under the legacy
-  // "tapForReaderMenu" key: 0/1 keep their old Off/Tap meaning.
-  enum SHOW_READER_MENU { READER_MENU_OFF = 0, READER_MENU_TAP = 1, READER_MENU_SWIPE_UP = 2, SHOW_READER_MENU_COUNT };
 
   enum QUICK_RESUME_SLEEP_SCREEN {
     QUICK_RESUME_NEVER = 0,
@@ -491,15 +480,19 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t tiltPageTurn = TILT_OFF;
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;
-  // Which gestures turn the page in each direction (PAGE_TURN_GESTURE).
-  uint8_t pageTurnGesture = SWIPE_ONLY;
-  uint8_t previousPageGesture = SWIPE_ONLY;
   // Action for a long press on the reading surface (touch boards only).
   uint8_t touchLongPressAction = TOUCH_LP_DICTIONARY;
-  // Reader menu open gesture (SHOW_READER_MENU: off / center tap / bottom-edge
-  // up-swipe). Only surfaced on home-key boards, where Home is the capacitive
-  // key and the bottom edge is free; elsewhere it stays at the Tap default.
-  uint8_t showReaderMenu = READER_MENU_TAP;
+  // Horizontal swipes that turn the page in each direction.
+  uint8_t nextPageSwipe = 1;
+  uint8_t prevPageSwipe = 1;
+#if FREEINK_CAP_TOUCH
+  // Reader tap-zone grid (tap_zones::Action per cell, row-major).
+  tap_zones::Grid tapZones = tap_zones::DEFAULTS;
+#endif
+  // Bottom-edge up-swipe opens the reader menu. Only surfaced on home-key
+  // boards, where Home is the capacitive key and the bottom edge is free;
+  // elsewhere it stays off.
+  uint8_t menuSwipeUp = 0;
   // X4 Pro: double-click power toggles the frontlight. Disabling frees the
   // power button for shortPwrBtn actions without the double-click wait.
   uint8_t doubleClickPwrLight = 1;  // legacy key; fromJson migrates it into doublePwrBtn

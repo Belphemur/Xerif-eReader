@@ -53,6 +53,7 @@ namespace BoardConfig {
 // Fork: detectPageTurnSteps nets drained edge counts via turnnet (TurnNetting.h
 // is host-clean) and keys long-press latches off SKIP_HOLD_MS.
 #include "activities/reader/TurnNetting.h"
+#include "util/TapZones.h"
 class GfxRenderer {
  public:
   enum Orientation { Portrait, LandscapeClockwise, PortraitInverted, LandscapeCounterClockwise };

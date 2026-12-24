@@ -37,6 +37,9 @@ enum class SettingAction {
   KeyboardLayouts,
   UiFont,
   HomeButton,
+#if FREEINK_CAP_TOUCH
+  TapZones,
+#endif
   ControlsPower,
   ControlsFront,
   ControlsSide,

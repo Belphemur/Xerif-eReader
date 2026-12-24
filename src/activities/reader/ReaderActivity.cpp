@@ -247,6 +247,36 @@ bool ReaderActivity::handleBackNavigation() {
       {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->onGoHomeRequested(); }});
 }
 
+#if FREEINK_CAP_TOUCH
+bool ReaderActivity::handleTapZone(const bool rtlBook) {
+  const auto action = ReaderUtils::tappedZoneAction(renderer, mappedInput, rtlBook);
+  if (action == tap_zones::Action::None || action == tap_zones::Action::Prev || action == tap_zones::Action::Next ||
+      action == tap_zones::Action::Menu) {
+    return false;
+  }
+  return onTapZoneAction(action);
+}
+
+bool ReaderActivity::onTapZoneAction(const tap_zones::Action action) {
+  switch (action) {
+    case tap_zones::Action::Back:
+      haptic_feedback::touchAction();
+      if (SETTINGS.backShortToFileBrowser) {
+        activityManager.goToFileBrowser(bookPath);
+      } else {
+        onGoHome();
+      }
+      return true;
+    case tap_zones::Action::FullRefresh:
+      haptic_feedback::touchAction();
+      handleForcedRefresh();
+      return true;
+    default:
+      return false;
+  }
+}
+#endif
+
 void ReaderActivity::clearEndOfBookOptionsIfNeeded() {
   if (isAtEndOfBook() || !endOfBookOptionsReady.load(std::memory_order_acquire)) return;
 
@@ -308,6 +338,9 @@ void ReaderActivity::loop() {
   if (handleEndOfBookMenu()) return;
   if (handleFormatInput()) return;
   if (handleBackNavigation()) return;
+#if FREEINK_CAP_TOUCH
+  if (!isAtEndOfBook() && handleTapZone()) return;
+#endif
 
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
   const auto turn = ReaderUtils::detectPageTurnSteps(mappedInput, touch);
