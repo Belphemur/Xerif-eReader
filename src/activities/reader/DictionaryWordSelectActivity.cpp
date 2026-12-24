@@ -14,6 +14,7 @@
 
 #include "CrossPointSettings.h"
 #include "DictionaryDefinitionActivity.h"
+#include "EpubReaderUtils.h"
 #include "HapticFeedback.h"
 #include "components/UITheme.h"
 #include "util/DictionarySelection.h"
@@ -861,7 +862,7 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
     LOG_DBG("DICT", "Selector render first page pass complete in %lums", millis() - renderStart);
     scope.endScanAndPrewarm();
     LOG_DBG("DICT", "Selector render font prewarm complete in %lums", millis() - renderStart);
-    if (page) page->render(renderer, fontId, marginLeft, marginTop);
+    if (page) EpubReaderUtils::renderPage(renderer, *page, fontId, marginLeft, marginTop);
     LOG_DBG("DICT", "Selector render second page pass complete in %lums", millis() - renderStart);
   }
 

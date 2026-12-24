@@ -1,6 +1,9 @@
 #pragma once
 
+#include <CrossPointSettings.h>
+#include <Epub/Page.h>
 #include <Epub/PageLink.h>
+#include <GfxRenderer.h>
 #include <Logging.h>
 
 #include <algorithm>
@@ -9,6 +12,17 @@
 #include "../../ProgressManager.h"
 
 namespace EpubReaderUtils {
+
+// Draws a page as the reader shows it: its content, then the reading guidelines when they are on.
+__attribute__((noinline)) inline void renderPage(GfxRenderer& renderer, const Page& page, const int fontId, const int x,
+                                                 const int y) {
+  page.render(renderer, fontId, x, y);
+  if (!SETTINGS.readingGuidelinesEnabled) return;
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  const int bodyWidth = renderer.getScreenWidth() - left - right - 2 * SETTINGS.screenMargin;
+  page.renderGuidelines(renderer, fontId, x, y, bodyWidth);
+}
 
 inline const PageLink* linkAtPoint(const std::vector<PageLink>& links, const int x, const int y, const int marginLeft,
                                    const int marginTop) {

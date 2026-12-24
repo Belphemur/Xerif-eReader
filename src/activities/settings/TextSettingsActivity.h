@@ -39,7 +39,7 @@ class TextSettingsActivity final : public UiTabListActivity {
     ScreenMargin,
     Count
   };
-  enum class StyleRow { FocusReading, Hyphenation, EmbeddedStyle, TextRendering, Count };
+  enum class StyleRow { FocusReading, ReadingGuidelines, Hyphenation, EmbeddedStyle, TextRendering, Count };
 
   // --- UiTabListActivity contract ---
   int listCount() const override;
