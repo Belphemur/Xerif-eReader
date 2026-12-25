@@ -118,10 +118,10 @@ class ActivityManager {
   // silentRestartToBleSettings() resume target.
   void goToBleSettings();
   void goToFileBrowser(std::string path = {});
-  void goToLibrary();
+  bool goToLibrary();
   void goToBrowser();
   void goToPlugins();
-  void goToReader(std::string path, bool allowFastInitialRefresh = false);
+  bool goToReader(std::string path, bool allowFastInitialRefresh = false);
   void goToSleep(bool fromTimeout = false);
   // Run the current activity's (and the whole stack's) onExit() WITHOUT
   // launching a successor — the manual-power-off path. Mirrors the teardown
@@ -135,7 +135,8 @@ class ActivityManager {
   void goToReadingStats(std::optional<BookReadingStats> bookStats = std::nullopt, std::string bookTitle = {},
                         std::string bookCachePath = {}, std::string bookAuthor = {});
 #endif
-  void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE, bool cleanInitialRefresh = false);
+  void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE, bool cleanInitialRefresh = false,
+              bool forceDefaultHome = false);
 
   // True when the top of the stack is the device home screen. Input arbiters
   // (e.g. the Home-key double click) use this to know when no activity will

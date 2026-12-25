@@ -407,6 +407,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
+#if CROSSPOINT_DESSEN_APPS
+  // Absolute SD path of a dessen app to use as the home screen (empty = firmware home).
+  char customHomeApp[256] = {0};
+#endif
   // Reader font engine (design §3.6/§14): BITMAP = legacy EpdFont reader
   // path (rollback), TTF = the FreeInkBook native chain. The default follows
   // the device class (§14.1): TTF on CROSSPOINT_TTF_READER builds, bitmap
