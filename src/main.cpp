@@ -81,6 +81,7 @@
 #include "activities/settings/DevOtaActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
+#include "components/icons/hiResIcons.h"
 #include "fontIds.h"
 #include "network/CrossPointWebServer.h"
 #include "network/DevOtaClient.h"
@@ -88,6 +89,7 @@
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
+#include "util/Gray16Tuning.h"
 #include "util/InactivityClock.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
@@ -177,6 +179,24 @@ EpdFontFamily atkinson_hn18FontFamily(18, &atkinson_hn18RegularFont, &atkinson_h
 
 #endif  // OMIT_FONTS
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <builtinFonts/ubuntu_12_regular_2bit.h>
+#include <builtinFonts/ubuntu_15_bold_2bit.h>
+#include <builtinFonts/ubuntu_15_regular_2bit.h>
+#include <builtinFonts/ubuntu_18_bold_2bit.h>
+#include <builtinFonts/ubuntu_18_regular_2bit.h>
+
+EpdFont smallFont(&ubuntu_12_regular_2bit);
+EpdFontFamily smallFontFamily(12, &smallFont);
+
+EpdFont ui10RegularFont(&ubuntu_15_regular_2bit);
+EpdFont ui10BoldFont(&ubuntu_15_bold_2bit);
+EpdFontFamily ui10FontFamily(15, &ui10RegularFont, &ui10BoldFont);
+
+EpdFont ui12RegularFont(&ubuntu_18_regular_2bit);
+EpdFont ui12BoldFont(&ubuntu_18_bold_2bit);
+EpdFontFamily ui12FontFamily(18, &ui12RegularFont, &ui12BoldFont);
+#else
 EpdFont smallFont(&atkinson_hn_8_regular);
 EpdFontFamily smallFontFamily(8, &smallFont);
 
@@ -187,6 +207,7 @@ EpdFontFamily ui10FontFamily(10, &ui10MediumFont, &ui10BoldFont);
 EpdFont ui12MediumFont(&ubuntu_12_medium);
 EpdFont ui12BoldFont(&ubuntu_12_bold);
 EpdFontFamily ui12FontFamily(12, &ui12MediumFont, &ui12BoldFont);
+#endif
 
 // Definitions for SilentRestart.h. RTC_NOINIT survives ESP.restart() but not power loss.
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
@@ -967,9 +988,9 @@ void enterDeepSleep(bool fromTimeout = false) {
   // driven down and the SD card is torn down.
   frontlight::persistIfDirty();
 
-  activityManager.goToSleep(fromTimeout);
+  const bool canSaveSleepFrame = activityManager.goToSleep(fromTimeout);
 
-  if (isQuickResumeSleep) {
+  if (canSaveSleepFrame && isQuickResumeSleep) {
     saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
@@ -1113,6 +1134,9 @@ void setupDisplayAndFonts(bool seamless = false) {
   // NOTOSANS_* are macro aliases of the ATKINSON_HN_* IDs (implicit migration
   // for existing settings), so the registrations above already cover them.
 #endif  // OMIT_FONTS
+#if CROSSPOINT_HIRES_UI_ICONS
+  renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));
+#endif
   renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
   renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
@@ -1163,6 +1187,16 @@ void setup() {
   const uint32_t profSetupEntryMs = millis();
 #endif
   BoardConfig::holdPowerRails();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // A deep-sleep wake is the power-off fallback (the Plus's only deep sleep),
+  // woken by the expander's INT, which any key or the accelerometer can pull.
+  // Unless the power key is held, sleep again now: before the rest of setup, so
+  // a short press is still down, and without repeating the power-off pulses.
+  if (BoardConfig::isMetalioEInk4Plus() && esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+      !freeink::metalioplus::powerKeyHeld()) {
+    powerManager.sleepOnExpanderKey();
+  }
+#endif
 
   // ADR 2026-11-07 §14: the SDK recovery hatch — hold the board combo
   // (Power + Next on the X4 Pro, Back + Up on ADC-ladder boards) at reset and
@@ -1242,6 +1276,21 @@ void setup() {
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_STA_START);
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_AP_START);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The AP dropped the S31 for missing ACKs (802.11 reason 34) seconds after
+  // joining and NTP replies went missing. Alongside the profile's 15 dBm TX cap:
+  // no modem sleep from station start (the web server only turns it off once it
+  // starts, after the NTP wait) and 802.11b/g/n only (the S31's 11ax runs on a
+  // pre-release driver). Set before the station connects.
+  WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t) {
+        esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
+        if (err != ESP_OK) LOG_ERR("WIFI", "Disabling power save failed: %d", err);
+        err = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+        if (err != ESP_OK) LOG_ERR("WIFI", "Limiting to 802.11b/g/n failed: %d", err);
+      },
+      ARDUINO_EVENT_WIFI_STA_START);
+#endif
 
   // Determine the wake cause BEFORE consuming the shutdown marker: if the
   // previous session staged an auto-off marker at sleep entry but the user
@@ -1555,6 +1604,12 @@ void setup() {
           // the baseline for the first reader paint without refreshing the panel.
           renderer.cleanupGrayscaleWithFrameBuffer();
           allowFastInitialReaderRefresh = true;
+        } else {
+          // The sleep image is still on the glass; drivers that track the
+          // glass draw the first frame from it instead of from white. Quick
+          // Resume leaves it in night polarity.
+          display.setInverted(SETTINGS.screenInverted != 0);
+          display.setGlassFrame(display.getFrameBuffer());
         }
       } else {
         // With the fading fix the X3 wake refresh is not promoted to HALF, and
@@ -2067,6 +2122,11 @@ void loop() {
         }
 #endif
       }
+#if CROSSPOINT_GRAY16_TUNING
+      else {
+        handleGray16Command(cmd);
+      }
+#endif
     }
   }
 

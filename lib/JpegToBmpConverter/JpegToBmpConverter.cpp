@@ -249,8 +249,8 @@ int bmpDrawCallback(JPEGDRAW* pDraw) {
 
 // Internal implementation with configurable target size and bit depth
 bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& bmpOut, int targetWidth,
-                                                     int targetHeight, bool oneBit, bool crop,
-                                                     bool originalThresholds) {
+                                                     int targetHeight, bool oneBit, bool crop, bool originalThresholds,
+                                                     bool gray8) {
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
@@ -274,7 +274,8 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
 
   const ScopedCleanup cleanup{[&jpeg]() { jpeg->close(); }};
 
-  return jpegToBmpStreamOpen(*jpeg, bmpOut, targetWidth, targetHeight, oneBit, crop, originalThresholds);
+  return jpegToBmpStreamOpen(*jpeg, bmpOut, targetWidth, targetHeight, oneBit, crop, originalThresholds, nullptr, 0, 0,
+                             nullptr, nullptr, nullptr, nullptr, gray8);
 }
 
 bool JpegToBmpConverter::jpegMemToBmpStream(uint8_t* jpegData, const size_t jpegSize, Print& bmpOut, const bool crop,
@@ -330,7 +331,15 @@ bool JpegToBmpConverter::jpegMemToBmpStreamInternal(uint8_t* jpegData, const siz
 bool JpegToBmpConverter::jpegToBmpStreamOpen(JPEGDEC& jpeg, Print& bmpOut, int targetWidth, int targetHeight,
                                              bool oneBit, bool crop, bool originalThresholds, Print* thumbOut,
                                              int thumbTargetWidth, int thumbTargetHeight, uint16_t* outCoverW,
-                                             uint16_t* outCoverH, uint16_t* outThumbW, uint16_t* outThumbH) {
+                                             uint16_t* outCoverH, uint16_t* outThumbW, uint16_t* outThumbH,
+                                             bool gray8Requested) {
+  // 8-bit output is used only for the gray copies stored after sleep covers, on gray-UI builds.
+#if CROSSPOINT_GRAY_UI
+  const bool gray8 = gray8Requested;
+#else
+  (void)gray8Requested;
+  constexpr bool gray8 = false;
+#endif
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)%s", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight,
           thumbOut != nullptr ? " + thumb section" : "");
 
@@ -390,8 +399,9 @@ bool JpegToBmpConverter::jpegToBmpStreamOpen(JPEGDEC& jpeg, Print& bmpOut, int t
   // Covers bake through the shared blue-noise quantizer (design
   // 2026-11-20-cover-image-pipeline.md section 2, decision 1: both
   // originalThresholds variants); the revert is kUseBlueNoiseBake in
-  // BmpStreamWriter.cpp.
-  if (!ctx.output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds, BmpBake::BlueNoise)) return false;
+  // BmpStreamWriter.cpp. 8-bit gray rows bypass the bake.
+  if (!ctx.output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds, BmpBake::BlueNoise, gray8))
+    return false;
   if (!smoothUpscale && !ctx.scaler.begin(scaleSrcWidth, scaleSrcHeight, ctx.output)) return false;
 
   if (thumbOut != nullptr) {
@@ -520,4 +530,11 @@ bool JpegToBmpConverter::jpegFileToCoverSections(HalFile& jpegFile, Print& cover
   const ScopedCleanup cleanup{[&jpeg]() { jpeg->close(); }};
   return jpegToBmpStreamOpen(*jpeg, coverOut, display.getDisplayHeight(), display.getDisplayWidth(), false, cropped,
                              false, &thumbOut, thumbTargetWidth, thumbTargetHeight, &coverW, &coverH, &thumbW, &thumbH);
+}
+
+// The 8-bit grayscale twin of jpegFileToBmpStream: same size and crop
+bool JpegToBmpConverter::jpegFileToGray8BmpStream(HalFile& jpegFile, Print& bmpOut, bool crop) {
+  const int targetWidth = display.getDisplayHeight();
+  const int targetHeight = display.getDisplayWidth();
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetWidth, targetHeight, false, crop, false, true);
 }

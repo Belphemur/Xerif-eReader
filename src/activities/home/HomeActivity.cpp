@@ -60,8 +60,9 @@ bool coverFileUsable(const std::string& templatePath, const int height) {
   const size_t slash = path.rfind('/');
   const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
   if (name.rfind("cover_c", 0) == 0) {
-    if (!imagebake::coverBitmapIsValid(path.c_str(), height, imagebake::CoverSection::Thumb)) {
-      imagebake::discardInvalidCoverCache(path.c_str(), height, imagebake::CoverSection::Thumb);
+    const int thumbPixels = UITheme::coverThumbPixels(height);
+    if (!imagebake::coverBitmapIsValid(path.c_str(), thumbPixels, imagebake::CoverSection::Thumb)) {
+      imagebake::discardInvalidCoverCache(path.c_str(), thumbPixels, imagebake::CoverSection::Thumb);
       return false;
     }
   }
@@ -218,11 +219,12 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       return;
     }
     book.coverBmpPath = epub->getThumbBmpPath(homeSleepCoverCropped());
+    const int thumbPixels = UITheme::coverThumbPixels(height);
 #if defined(BOARD_HAS_PSRAM)
     // Show-the-old only. Validation discards a stale combined file, and an
     // existing legacy BMP is published without any metadata load or decode.
     // Combined-cache regeneration is deferred to the reader-owned worker.
-    if (epub->ensureUsableThumb(height, homeSleepCoverCropped(), /*allowMigration=*/false)) {
+    if (epub->ensureUsableThumb(thumbPixels, homeSleepCoverCropped(), /*allowMigration=*/false)) {
       rememberCoverTemplate(book, epub->lastThumbTemplate());
       return;
     }
@@ -230,7 +232,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     // No PSRAM: there is no reader regeneration worker, so this is the only
     // recovery path for a missing EPUB thumbnail. Keep the synchronous
     // generation contract these boards have always had.
-    if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
+    if (Storage.exists(epub->getThumbBmpPath(thumbPixels).c_str())) return;
 #endif
 
     const bool isTextBook = Txt::isTxtOrMd(book.path);
@@ -252,7 +254,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
 #endif
 
     showLoadingOnce();
-    if (epub->generateThumbBmpFromSource(height, homeSleepCoverCropped())) {
+    if (epub->generateThumbBmpFromSource(UITheme::coverThumbPixels(height), homeSleepCoverCropped())) {
       rememberCoverTemplate(book, epub->lastThumbTemplate());
       return;
     }
@@ -263,10 +265,10 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       return;
     }
     book.coverBmpPath = xtc->getThumbBmpPath();
-    if (Storage.exists(xtc->getThumbBmpPath(height).c_str())) return;
+    if (Storage.exists(xtc->getThumbBmpPath(UITheme::coverThumbPixels(height)).c_str())) return;
     if (xtc->load()) {
       showLoadingOnce();
-      if (xtc->generateThumbBmp(height)) return;
+      if (xtc->generateThumbBmp(UITheme::coverThumbPixels(height))) return;
     }
   }
   gridCoverFailures.push_back(book.path);
@@ -311,9 +313,10 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
           // Same for a reflowable book without a cache (e.g. after "Delete Book
           // Cache"): read the cover location straight from the source.
           const bool isTxtOrMd = FsHelpers::hasTxtExtension(book.path) || FsHelpers::hasMarkdownExtension(book.path);
+          const int thumbPixels = UITheme::coverThumbPixels(thumbHeight);
           bool success = (isTxtOrMd || !cacheLoaded)
-                             ? epub.generateThumbBmpFromSource(thumbHeight, homeSleepCoverCropped())
-                             : epub.generateThumbBmp(thumbHeight, homeSleepCoverCropped());
+                             ? epub.generateThumbBmpFromSource(thumbPixels, homeSleepCoverCropped())
+                             : epub.generateThumbBmp(thumbPixels, homeSleepCoverCropped());
           if (success) {
             // Persist the template the generation actually produced: the
             // combined cover cache on PSRAM builds, the legacy thumb
@@ -336,7 +339,7 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
               popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
             }
             GUI.fillPopupProgress(renderer, popupRect, 10 + progress * (90 / recentBooks.size()));
-            bool success = xtc.generateThumbBmp(thumbHeight);
+            bool success = xtc.generateThumbBmp(UITheme::coverThumbPixels(thumbHeight));
             if (!success) {
               RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
               book.coverBmpPath = "";
@@ -681,6 +684,14 @@ void HomeActivity::render(RenderLock&&) {
     coverRendered = false;
   }
   bool bufferRestored = coverRendered && coverBufferStored && restoreCoverBuffer();
+#if CROSSPOINT_GRAY_UI
+  // A snapshot that cannot be pasted back (taken without the gray levels a
+  // gray frame needs) is dropped, so the theme draws the cover from its file.
+  if (coverRendered && coverBufferStored && !bufferRestored) {
+    freeCoverBuffer();
+    coverRendered = false;
+  }
+#endif
 
   // Band spans topPadding..homeTopPadding: the cover tile starts at the fixed
   // homeTopPadding, so the height must shrink by topPadding or the band (and a

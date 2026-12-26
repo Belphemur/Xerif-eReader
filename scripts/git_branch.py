@@ -237,7 +237,7 @@ def inject_version(env):
             return node
         version_env = build_env.Clone()
         version_env.Append(CPPDEFINES=[('CROSSPOINT_VERSION', f'\\"{version_string}\\"')])
-        return version_env.Object(node)
+        return version_env.Object(node)[0]  # the next middleware takes one node
 
     env.AddBuildMiddleware(add_version)
     print(f'CrossPoint build version: {version_string}')

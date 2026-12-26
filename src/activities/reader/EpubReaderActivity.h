@@ -692,6 +692,13 @@ class EpubReaderActivity final : public ReaderActivity {
   // The side-edge drag is vetoed while the toolbar/panel owns input, and on the
   // end-of-book menu — their own vertical-swipe handling would conflict.
   bool allowsFrontlightSwipe() const override { return overlay == Overlay::None && !endOfBookMenuActive(); }
+  // The toolbar and its panels are UI drawn over the page: on a gray-UI panel
+  // their frames go out as 16-level images like any other screen's. Begun when
+  // the chrome is painted, ended once that paint has been pushed.
+  bool overlayGrayFrame = false;
+  // The page on screen went out with a grayscale pass (images or AA text).
+  bool pageShownWithGrays = false;
+  void endOverlayGrayFrame();
   void openOverlay(Overlay target);
   void closeOverlayToPage();
   void discardOverlayPage();
@@ -704,6 +711,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void showTextRowPopup(int row);
   // Persist + re-paginate + re-render under the open panel (live preview).
   void applyTextSettingLive();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  void stepFontSize(int direction);
+#endif
   void paintOverlayPopup();
   // Persist the reader text settings, (re)load the selected SD font, and
   // re-paginate the current chapter so changes apply without re-opening the book.

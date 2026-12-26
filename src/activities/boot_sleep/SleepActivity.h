@@ -8,9 +8,12 @@ class HalFile;
 
 class SleepActivity final : public Activity {
  public:
+  // Runs its own grayscale passes over a full-screen image.
+  bool wantsGrayFrame() const override { return false; }
   explicit SleepActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool fromTimeout = false)
       : Activity("Sleep", renderer, mappedInput), fromTimeout(fromTimeout) {}
   void onEnter() override;
+  mutable bool drewGray16Image = false;
 
   // Resolves (and generates if needed) the cover BMP for a book path.
   // `renderer` picks the dither thresholds for absolute-capable SSD1677 panels.

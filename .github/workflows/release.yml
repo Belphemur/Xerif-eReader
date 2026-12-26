@@ -50,6 +50,8 @@ jobs:
             device: x4c
           - pio_env: metalio_eink4-gh_release
             device: metalio_eink4
+          - pio_env: metalio_eink4_plus-gh_release
+            device: metalio_eink4_plus
           - pio_env: eego_a4-gh_release
             device: eego_a4
           - pio_env: picco-gh_release
@@ -231,10 +233,10 @@ jobs:
           # cut — a silently missing device would otherwise ship half a release.
           # WS397 joins the matrix with upstream #3386 (fork keeps xerif names).
           version="${GITHUB_REF_NAME#v}"
-          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco onepage ws397 m5paper lilygo papers3; do
+          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 metalio_eink4_plus eego_a4 picco onepage ws397 m5paper lilygo papers3; do
             test -f "dist/xerif-${version}-${device}.bin"
           done
-          test "$(find dist -maxdepth 1 -type f -name 'xerif-*.bin' | wc -l)" -eq 13
+          test "$(find dist -maxdepth 1 -type f -name 'xerif-*.bin' | wc -l)" -eq 14
           test -s dist/LICENSE
           ls -la dist
           echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
@@ -262,6 +264,7 @@ jobs:
               "papermono": "papermono",
               "x4c": "x4c",
               "metalio_eink4": "metalio_eink4",
+              "metalio_eink4_plus": "metalio_eink4_plus",
               "eego_a4": "eego_a4",
               "picco": "picco",
               "onepage": "onepage",

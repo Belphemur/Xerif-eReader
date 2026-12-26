@@ -88,11 +88,12 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
         // First time: load cover from SD and render (combined cover cache
         // files open as the thumb section's sub-file view).
         HalFile file;
-        if (imagebake::openCoverBitmap("HOME", coverBmpPath.c_str(), RoundedRaffMetrics::values.homeCoverHeight,
+        if (imagebake::openCoverBitmap("HOME", coverBmpPath.c_str(),
+                                       UITheme::coverThumbPixels(RoundedRaffMetrics::values.homeCoverHeight),
                                        imagebake::CoverSection::Thumb, file)) {
           Bitmap bitmap(file);
           if (bitmap.parseHeaders() == BmpReaderError::Ok) {
-            coverWidth = bitmap.getWidth();
+            coverWidth = renderer.bitmapWidth(bitmap);
             // Narrow covers come out taller than the slot; fill 1:1 and crop
             // vertically instead of rescaling the dither.
             drawCoverThumbFill(renderer, bitmap,

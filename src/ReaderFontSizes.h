@@ -43,6 +43,7 @@ inline int builtinReaderFontVariant(const int fontId, const float scale) {
   }
   return 0;
 }
+
 std::vector<uint8_t> readerFontPointSizes(const SdCardFontRegistry* registry, const char* sdFamilyName);
 
 // Closest entry in `sizes` (ascending, `count` > 0) to `pt`; ties resolve to the

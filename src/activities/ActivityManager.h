@@ -122,7 +122,7 @@ class ActivityManager {
   void goToBrowser();
   void goToPlugins();
   bool goToReader(std::string path, bool allowFastInitialRefresh = false);
-  void goToSleep(bool fromTimeout = false);
+  bool goToSleep(bool fromTimeout = false);
   // Run the current activity's (and the whole stack's) onExit() WITHOUT
   // launching a successor — the manual-power-off path. Mirrors the teardown
   // goToSleep() performs via replaceActivity(SleepActivity).

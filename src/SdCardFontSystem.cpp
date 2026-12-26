@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 
+#include "BoardFontSizes.h"
 #include "CrossPointSettings.h"
 #include "ReaderFontSizes.h"
 #include "fontIds.h"
@@ -34,6 +35,14 @@ void snapFontPointSizeTo(const uint8_t availablePointSize) {
 // Built-in UI fonts and their physical point sizes (at 150 DPI, matching the
 // SD-font converter) are shared with the TTF UI fallback via kUiFontSizes in
 // SdCardFontSystem.h.
+
+// The size of a bitmap family to load for a UI slot. Bitmap families ship
+// fixed sizes, so a scaled board takes the nearest one (15 pt becomes 14 pt).
+uint8_t bitmapUiSize(const SdCardFontFamilyInfo& family, const uint8_t pointSize) {
+  if (HalDisplay::UI_SCALE == 1.0f) return pointSize;
+  const SdCardFontFileInfo* nearest = family.findNearestSize(pointSize);
+  return nearest ? nearest->pointSize : pointSize;
+}
 
 }  // namespace
 
@@ -224,8 +233,9 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
   for (size_t i = 0; i < std::size(kUiFontSizes); ++i) {
     const auto& ui = kUiFontSizes[i];
     // Use the persisted CSS variant id so UI and reader text share one prewarm set.
-    const int id = variantFontId(manager_.getFontId(familyName), ui.pointSize);
-    const int sdFontId = manager_.loadFamilyExtraSize(*family, renderer, ui.pointSize, id);
+    const uint8_t size = bitmapUiSize(*family, ui.pointSize);
+    const int id = variantFontId(manager_.getFontId(familyName), size);
+    const int sdFontId = manager_.loadFamilyExtraSize(*family, renderer, size, id);
     if (sdFontId != 0) {
       cpfontUiIds_[i] = sdFontId;
       renderer.setFallbackFont(ui.fontId, sdFontId);
@@ -279,7 +289,7 @@ const char* SdCardFontSystem::activeUiFontName() const { return activeUiFontName
 
 bool SdCardFontSystem::supportsUiFont(const SdCardFontFamilyInfo& family) {
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
-                     [&](const UiFontSize& ui) { return family.hasSize(ui.pointSize); });
+                     [&](const UiFontSize& ui) { return family.hasSize(bitmapUiSize(family, ui.pointSize)); });
 }
 
 #if !defined(CROSSPOINT_TTF_READER)
@@ -288,7 +298,9 @@ bool SdCardFontSystem::loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRend
   for (size_t i = 0; i < std::size(kUiFontSizes); ++i) {
     const auto& ui = kUiFontSizes[i];
     renderer.removeFont(ui.fontId);
-    if (!uiCpfonts_.loadFamilyVariant(family, renderer, ui.pointSize, ui.fontId, builtinUiFonts_[i])) return false;
+    if (!uiCpfonts_.loadFamilyVariant(family, renderer, bitmapUiSize(family, ui.pointSize), ui.fontId,
+                                      builtinUiFonts_[i]))
+      return false;
     if (HalMemory::getInternalHeap().freeBytes < kMinInternalFree) {
       LOG_ERR("SDFS", "Not enough internal heap for the UI bitmap font");
       return false;

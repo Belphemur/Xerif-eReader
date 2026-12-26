@@ -56,7 +56,8 @@ void Lyra3CoversTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
           // First time: load cover from SD and render (combined cover cache
           // files open as the thumb section's sub-file view).
           HalFile file;
-          if (imagebake::openCoverBitmap("HOME", coverBmpPath.c_str(), homeCoverThumbHeight(renderer),
+          if (imagebake::openCoverBitmap("HOME", coverBmpPath.c_str(),
+                                         UITheme::coverThumbPixels(homeCoverThumbHeight(renderer)),
                                          imagebake::CoverSection::Thumb, file)) {
             Bitmap bitmap(file);
             if (bitmap.parseHeaders() == BmpReaderError::Ok) {

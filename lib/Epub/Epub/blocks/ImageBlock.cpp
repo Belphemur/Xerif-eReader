@@ -9,6 +9,7 @@
 #include <Serialization.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -386,8 +387,16 @@ bool ImageBlock::hasValidCache() const {
   }
 
   uint16_t cachedWidth, cachedHeight;
+#if CROSSPOINT_UI_SCALE
+  // The cache holds panel pixels (see render()), the box is in logical units.
+  const float scale = GfxRenderer::uiScale();
+  return imagebake::readValidCacheHeader(cacheFile, static_cast<int>(lroundf(width * scale)),
+                                         static_cast<int>(lroundf(height * scale)), cacheIdentityFor(cachePath),
+                                         cachedWidth, cachedHeight);
+#else
   return imagebake::readValidCacheHeader(cacheFile, width, height, cacheIdentityFor(cachePath), cachedWidth,
                                          cachedHeight);
+#endif
 }
 
 bool ImageBlock::needsDecode() const { return !imageFailedThisRender(imagePath) && !hasValidCache(); }
@@ -406,7 +415,8 @@ void ImageBlock::renderPlaceholder(GfxRenderer& renderer, const int x, const int
 // PSRAM decode path: extract the compressed image into a pool buffer and
 // decode from memory. Returns false (caller falls back to SD) on extraction
 // or decode failure; render() handles the placeholder bookkeeping.
-bool ImageBlock::renderFromPsram(GfxRenderer& renderer, const int x, const int y, const std::string& cachePath) {
+bool ImageBlock::renderFromPsram(GfxRenderer& renderer, const int x, const int y, const int width, const int height,
+                                 const std::string& cachePath) {
   size_t imageSize = 0;
   PoolBytes imageBuf{psramExtractFn(psramExtractCtx, srcPath.c_str(), imageSize)};
   if (!imageBuf) {
@@ -440,7 +450,7 @@ bool ImageBlock::renderFromPsram(GfxRenderer& renderer, const int x, const int y
   return true;
 }
 
-void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
+void ImageBlock::render(GfxRenderer& renderer, const int logicalX, const int logicalY) {
   // The font-prewarm scan pass only accumulates glyphs; an image contributes
   // none, and its DirectPixelWriter output bypasses the renderer's scan-mode
   // suppression, so it would otherwise do a full (discarded) cache render every
@@ -448,6 +458,16 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   // passes; on first view this just moves the one-time decode to the BW pass.
   FontCacheManager* fcm = renderer.getFontCacheManager();
   if (fcm && fcm->isScanning()) return;
+
+  // The decoders write panel pixels straight into the framebuffer, so decode at
+  // the physical size of the laid-out box and draw it in physical coordinates.
+  int x = logicalX, y = logicalY, width = this->width, height = this->height;
+  renderer.physicalRect(x, y, width, height);
+  const GfxRenderer::PhysicalScope physical(renderer);
+  const auto placeholder = [&]() {
+    renderer.fillRect(x, y, width, height, true);
+    if (width > 2 && height > 2) renderer.fillRect(x + 1, y + 1, width - 2, height - 2, false);
+  };
 
   LOG_DBG("IMG", "Rendering image at %d,%d: %s (%dx%d)", x, y, imagePath.c_str(), width, height);
 
@@ -472,7 +492,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   }
 
   if (imageFailedThisRender(imagePath)) {
-    renderPlaceholder(renderer, x, y);
+    placeholder();
     return;
   }
 
@@ -490,7 +510,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   // never staged on SD. Any failure (oversized >4 MB, PSRAM OOM, decode error)
   // falls back to the legacy SD path below, unchanged.
   if (!srcPath.empty() && psramExtractFn) {
-    if (renderFromPsram(renderer, x, y, cachePath)) {
+    if (renderFromPsram(renderer, x, y, width, height, cachePath)) {
       renderer.preserveImagePolarity(x, y, width, height);
       return;
     }
@@ -511,7 +531,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   if (!Storage.openFileForRead("IMG", imagePath, file)) {
     LOG_ERR("IMG", "Image file not found: %s", imagePath.c_str());
     rememberImageFailure(imagePath);
-    renderPlaceholder(renderer, x, y);
+    placeholder();
     return;
   }
   size_t fileSize = file.size();
@@ -520,7 +540,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   if (fileSize == 0) {
     LOG_ERR("IMG", "Image file is empty: %s", imagePath.c_str());
     rememberImageFailure(imagePath);
-    renderPlaceholder(renderer, x, y);
+    placeholder();
     return;
   }
 
@@ -541,7 +561,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   if (!decoder) {
     LOG_ERR("IMG", "No decoder found for image: %s", imagePath.c_str());
     rememberImageFailure(imagePath);
-    renderPlaceholder(renderer, x, y);
+    placeholder();
     return;
   }
 
@@ -551,7 +571,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   if (!success) {
     LOG_ERR("IMG", "Failed to decode image: %s", imagePath.c_str());
     rememberImageFailure(imagePath);
-    renderPlaceholder(renderer, x, y);
+    placeholder();
     return;
   }
 

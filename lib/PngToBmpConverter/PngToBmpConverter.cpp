@@ -336,10 +336,17 @@ static void convertScanlineToGray(const PngDecodeContextT<SourceView>& ctx, uint
 // thumbOut keeps the single-sink behavior every other caller uses.
 template <typename SourceView>
 static bool pngToBmpStreamCoreImpl(SourceView& pngFile, Print& bmpOut, int targetWidth, int targetHeight, bool oneBit,
-                                   bool crop, bool originalThresholds, Print* thumbOut = nullptr,
+                                   bool crop, bool originalThresholds, bool gray8Requested, Print* thumbOut = nullptr,
                                    int thumbTargetWidth = 0, int thumbTargetHeight = 0, uint16_t* outCoverW = nullptr,
                                    uint16_t* outCoverH = nullptr, uint16_t* outThumbW = nullptr,
                                    uint16_t* outThumbH = nullptr) {
+  // 8-bit output is used only for the gray copies stored after sleep covers, on gray-UI builds.
+#if CROSSPOINT_GRAY_UI
+  const bool gray8 = gray8Requested;
+#else
+  (void)gray8Requested;
+  constexpr bool gray8 = false;
+#endif
   LOG_DBG("PNG", "Converting PNG to %s BMP (target: %dx%d)%s", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight,
           thumbOut != nullptr ? " + thumb section" : "");
 
@@ -527,8 +534,8 @@ static bool pngToBmpStreamCoreImpl(SourceView& pngFile, Print& bmpOut, int targe
   // Covers bake through the shared blue-noise quantizer (design
   // 2026-11-20-cover-image-pipeline.md section 2, decision 1: both
   // originalThresholds variants); the revert is kUseBlueNoiseBake in
-  // BmpStreamWriter.cpp.
-  if (!output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds, BmpBake::BlueNoise)) return false;
+  // BmpStreamWriter.cpp. 8-bit gray rows bypass the bake.
+  if (!output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds, BmpBake::BlueNoise, gray8)) return false;
 
   GrayRowScaler scaler;
   if (!scaler.begin(width, height, output)) return false;
@@ -603,9 +610,9 @@ struct HalFileView {
 
 // File-backed wrapper: adapt the HalFile to the core's view type.
 bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpOut, int targetWidth, int targetHeight,
-                                                   bool oneBit, bool crop, bool originalThresholds) {
+                                                   bool oneBit, bool crop, bool originalThresholds, bool gray8) {
   HalFileView view{pngFile};
-  return pngToBmpStreamCoreImpl(view, bmpOut, targetWidth, targetHeight, oneBit, crop, originalThresholds);
+  return pngToBmpStreamCoreImpl(view, bmpOut, targetWidth, targetHeight, oneBit, crop, originalThresholds, gray8);
 }
 // Memory-backed wrapper for PSRAM staging: wrap the pool buffer in the view
 // the core consumes and run the same decode.
@@ -635,7 +642,7 @@ bool PngToBmpConverter::pngMemToBmpStreamInternal(uint8_t* pngData, const size_t
 
   HalMemoryFile view;
   view.attach(pngData, pngSize);
-  return pngToBmpStreamCoreImpl(view, bmpOut, targetWidth, targetHeight, oneBit, crop, originalThresholds);
+  return pngToBmpStreamCoreImpl(view, bmpOut, targetWidth, targetHeight, oneBit, crop, originalThresholds, false);
 }
 
 bool PngToBmpConverter::pngFileToBmpStream(HalFile& pngFile, Print& bmpOut, bool crop, bool originalThresholds) {
@@ -664,7 +671,7 @@ bool PngToBmpConverter::pngMemToCoverSections(uint8_t* pngData, const size_t png
   HalMemoryFile view;
   view.attach(pngData, pngSize);
   return pngToBmpStreamCoreImpl(view, coverOut, display.getDisplayHeight(), display.getDisplayWidth(), false, cropped,
-                                false, &thumbOut, thumbTargetWidth, thumbTargetHeight, &coverW, &coverH, &thumbW,
+                                false, false, &thumbOut, thumbTargetWidth, thumbTargetHeight, &coverW, &coverH, &thumbW,
                                 &thumbH);
 }
 
@@ -674,6 +681,13 @@ bool PngToBmpConverter::pngFileToCoverSections(HalFile& pngFile, Print& coverOut
                                                uint16_t& thumbH) {
   HalFileView view{pngFile};
   return pngToBmpStreamCoreImpl(view, coverOut, display.getDisplayHeight(), display.getDisplayWidth(), false, cropped,
-                                false, &thumbOut, thumbTargetWidth, thumbTargetHeight, &coverW, &coverH, &thumbW,
+                                false, false, &thumbOut, thumbTargetWidth, thumbTargetHeight, &coverW, &coverH, &thumbW,
                                 &thumbH);
+}
+
+// The 8-bit grayscale twin of pngFileToBmpStream: same size and crop
+bool PngToBmpConverter::pngFileToGray8BmpStream(HalFile& pngFile, Print& bmpOut, bool crop) {
+  const int targetWidth = display.getDisplayHeight();
+  const int targetHeight = display.getDisplayWidth();
+  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetWidth, targetHeight, false, crop, false, true);
 }

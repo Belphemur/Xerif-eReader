@@ -9,7 +9,8 @@ class ZipFile;
 
 class JpegToBmpConverter {
   static bool jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& bmpOut, int targetWidth, int targetHeight,
-                                          bool oneBit, bool crop = true, bool originalThresholds = false);
+                                          bool oneBit, bool crop = true, bool originalThresholds = false,
+                                          bool gray8 = false);
   // Shared decode core: jpeg is open, source-agnostic. The dual-sink tail
   // (thumbOut + its target box + the emitted-dims out-params) serves the
   // combined cover cache (design Amendment B.1); null thumbOut keeps the
@@ -18,13 +19,15 @@ class JpegToBmpConverter {
                                   bool crop, bool originalThresholds, Print* thumbOut = nullptr,
                                   int thumbTargetWidth = 0, int thumbTargetHeight = 0, uint16_t* outCoverW = nullptr,
                                   uint16_t* outCoverH = nullptr, uint16_t* outThumbW = nullptr,
-                                  uint16_t* outThumbH = nullptr);
+                                  uint16_t* outThumbH = nullptr, bool gray8 = false);
   // Memory-source open + decode; both memory wrappers delegate here.
   static bool jpegMemToBmpStreamInternal(uint8_t* jpegData, size_t jpegSize, Print& bmpOut, int targetWidth,
                                          int targetHeight, bool oneBit, bool crop, bool originalThresholds);
 
  public:
   static bool jpegFileToBmpStream(HalFile& jpegFile, Print& bmpOut, bool crop = true, bool originalThresholds = false);
+  // The same picture as 8-bit grayscale, with the same size and crop
+  static bool jpegFileToGray8BmpStream(HalFile& jpegFile, Print& bmpOut, bool crop = true);
   // Convert to 1-bit BMP (black and white only, no grays) for fast home screen rendering
   static bool jpegFileTo1BitBmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                               int targetMaxHeight);

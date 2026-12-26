@@ -11,6 +11,8 @@
 #include "activities/UiListActivity.h"
 #include "components/OptionPopup.h"
 
+struct ButtonGestureSettings;
+
 enum class SettingType : uint8_t { TOGGLE, ENUM, ACTION, VALUE, STRING };
 
 enum class SettingAction {
@@ -42,6 +44,9 @@ enum class SettingAction {
   HomeButton,
 #if FREEINK_CAP_TOUCH
   TapZones,
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  ShortcutButton,
 #endif
   ControlsPower,
   ControlsFront,
@@ -151,6 +156,7 @@ class SettingsActivity final : public UiListActivity {
   void rebuildSettings();
   void rebuildRowItems();
   void toggleSelectedSetting();
+  void openButtonGestures(const ButtonGestureSettings& gestures);
   void openSleepTimeoutPicker();
   void openAutoPowerOffPicker();  // Fork: auto-power-off interval picker.
   static bool sdDebugLogFileHasContent();

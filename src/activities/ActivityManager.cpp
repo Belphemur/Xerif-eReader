@@ -83,7 +83,14 @@ void ActivityManager::performRender() {
     // The sleep screen forces normal polarity itself (SleepActivity).
     display.setInverted(SETTINGS.screenInverted != 0);
     const uint32_t renderingVisit = screenVisit;
+#if CROSSPOINT_GRAY_UI
+    // Frames this render shows go out as 16-level images.
+    const bool grayFrame = currentActivity->wantsGrayFrame() && renderer.beginGrayFrame();
+#endif
     currentActivity->render(std::move(lock));
+#if CROSSPOINT_GRAY_UI
+    if (grayFrame) renderer.endGrayFrame();
+#endif
     // The Bluetooth page turner gates on "the home screen's own frame is on
     // the panel" (isForegroundHomeShown); the fork renders inline on the main
     // task instead of a render task, so the visit bookkeeping lives here.
@@ -218,6 +225,7 @@ void ActivityManager::loop() {
         continue;
       }
 
+      mappedInput.discardBufferedTouch();
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
@@ -293,6 +301,7 @@ void ActivityManager::loop() {
         HeaderBackTapTarget::clear();
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
       }
+      mappedInput.discardBufferedTouch();
       ++screenVisit;
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
@@ -332,6 +341,7 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     pendingAction = PendingAction::Replace;
   } else {
     // No current activity, safe to launch immediately
+    mappedInput.discardBufferedTouch();
     currentActivity = std::move(newActivity);
     currentActivity->onEnter();
   }
@@ -443,10 +453,13 @@ bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
   return true;
 }
 
-void ActivityManager::goToSleep(bool fromTimeout) {
-  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout));
+bool ActivityManager::goToSleep(bool fromTimeout) {
+  auto sleep = std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout);
+  auto* screen = sleep.get();
+  replaceActivity(std::move(sleep));
   if (pendingAction == PendingAction::Replace) pendingAction = PendingAction::ReplaceForSleep;
   loop();  // Important: sleep screen must be rendered immediately, the caller will go to sleep right after this returns
+  return currentActivity.get() == screen && !screen->drewGray16Image;
 }
 
 // Manual power off (review B2 / user directive, PR #107): run the current
@@ -496,6 +509,14 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Leaving a book: its anti-aliased greys and the fast page turns before them
+  // leave traces that a changed-pixels-only update keeps, so draw Home clean
+  // (every pixel), as the vendor firmware does on a screen change from greys.
+  if (BoardConfig::isMetalioEInk4Plus() && (isReaderActivity() || initialMenuItem == HomeMenuItem::SETTINGS_MENU)) {
+    cleanInitialRefresh = true;
+  }
+#endif
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
   if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;

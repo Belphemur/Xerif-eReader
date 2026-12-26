@@ -16,6 +16,10 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 class GfxRenderer {
  public:
   enum class TextMeasureMode { Layout, Rendered };
+  void physicalRect(int&, int&, int&, int&) const {}
+  struct PhysicalScope {
+    explicit PhysicalScope(const GfxRenderer&) {}
+  };
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB, GRAYSCALE_DUAL };
   enum Orientation { Portrait, LandscapeClockwise, PortraitInverted, LandscapeCounterClockwise };
   // The fixture has no framebuffer to lend; image probes run as without a loan.

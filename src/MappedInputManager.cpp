@@ -12,7 +12,22 @@
 #include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
 
+namespace {
+// Same threshold as the vendor firmware's BOOT key (BOARD_BOOT_LONG_PRESS_MS).
+constexpr unsigned long SHORTCUT_BUTTON_LONG_PRESS_MS = 500;
+}  // namespace
+
 namespace fui = freeink::ui;
+
+const unsigned long MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS = CROSSPOINT_GRAY_UI ? 240 : 90;
+
+void MappedInputManager::discardBufferedTouch() const {
+#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+  gpio.discardBufferedTouch();
+  resetHomeButtonInput();
+  touchHeldOverrideValid = false;
+#endif
+}
 
 void MappedInputManager::update(const bool deferHomeButtonAction) const {
   // Frame boundary history: develop's async-input lineage called
@@ -218,7 +233,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   homeAction = HomeButtonAction::Ignore;
   homeGesture = HomeButtonGesture::None;
   if (gpio.hasHomeKey()) {
-    homeAction = homeButtonInput.update(millis(), gpio.wasHomeKeyTapped(), gpio.wasHomeKeyLongPressed(),
+    homeAction = homeButtonInput.update(gpio.touchFrameTime(), gpio.wasHomeKeyTapped(), gpio.wasHomeKeyLongPressed(),
                                         wasSwipe() != SwipeDir::None, gpio.wasHomeKeyPressed(),
                                         static_cast<HomeButtonAction>(SETTINGS.homeButtonTapAction),
                                         static_cast<HomeButtonAction>(SETTINGS.homeButtonDoubleTapAction),
@@ -230,6 +245,24 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       HalHaptics::feedback(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, true, SETTINGS.hapticIntensity);
     }
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  {
+    // The shortcut key runs the actions chosen for it, like the Home key.
+    const bool down = gpio.isPressed(HalGPIO::BTN_CONFIRM);
+    // Timed here: the SDK's held time starts at the first key of a chord.
+    if (gpio.wasPressed(HalGPIO::BTN_CONFIRM)) shortcutPressedAt = millis();
+    const bool held = down && !shortcutLongFired && millis() - shortcutPressedAt >= SHORTCUT_BUTTON_LONG_PRESS_MS;
+    if (held) shortcutLongFired = true;
+    const bool tapped = gpio.wasReleased(HalGPIO::BTN_CONFIRM) && !shortcutLongFired;
+    if (!down) shortcutLongFired = false;
+    const auto shortcutAction =
+        shortcutButtonInput.update(millis(), tapped, held, false, gpio.wasPressed(HalGPIO::BTN_CONFIRM),
+                                   static_cast<HomeButtonAction>(SETTINGS.shortcutButtonTapAction),
+                                   static_cast<HomeButtonAction>(SETTINGS.shortcutButtonDoubleTapAction),
+                                   static_cast<HomeButtonAction>(SETTINGS.shortcutButtonLongPressAction));
+    if (homeAction == HomeButtonAction::Ignore) homeAction = shortcutAction;
+  }
+#endif
   powerSleepFrame = false;
   powerSingleClickFrame = false;
   const bool classifyPower =
@@ -465,6 +498,10 @@ bool MappedInputManager::mapButtonWith(const Button button, Probe&& probe) const
       // Logical Back maps to user-configured front button.
       return probe(SETTINGS.frontButtonBack);
     case Button::Confirm:
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      // The Plus's shortcut key reaches Confirm only through its configured actions.
+      if (BoardConfig::isMetalioEInk4Plus() && SETTINGS.frontButtonConfirm == HalGPIO::BTN_CONFIRM) return false;
+#endif
       // Logical Confirm maps to user-configured front button.
       return probe(SETTINGS.frontButtonConfirm);
     case Button::Left:
@@ -530,7 +567,6 @@ bool MappedInputManager::mapButtonWith(const Button button, Probe&& probe) const
 }
 
 namespace {
-constexpr unsigned long TOUCH_DOWN_SELECT_DELAY_MS = 90;
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
 }  // namespace
 

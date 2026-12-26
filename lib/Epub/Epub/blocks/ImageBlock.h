@@ -62,5 +62,5 @@ class ImageBlock final : public Block {
 
   // PSRAM decode path: extract into a pool buffer and decode from memory.
   // Returns false when anything fails so the caller falls back to the SD path.
-  bool renderFromPsram(GfxRenderer& renderer, int x, int y, const std::string& cachePath);
+  bool renderFromPsram(GfxRenderer& renderer, int x, int y, int width, int height, const std::string& cachePath);
 };

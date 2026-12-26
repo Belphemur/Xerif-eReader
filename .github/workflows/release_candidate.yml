@@ -34,6 +34,8 @@ jobs:
             device: papermono
           - pio_env: metalio_eink4-gh_release_rc
             device: metalio_eink4
+          - pio_env: metalio_eink4_plus-gh_release_rc
+            device: metalio_eink4_plus
           - pio_env: eego_a4-gh_release_rc
             device: eego_a4
           - pio_env: picco-gh_release_rc

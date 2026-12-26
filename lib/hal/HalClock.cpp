@@ -361,7 +361,14 @@ bool HalClock::syncFromNTP() {
       dt.second = static_cast<uint8_t>(timeinfo.tm_sec);
       dt.weekday = static_cast<uint8_t>(timeinfo.tm_wday);
       logRawRegisters("preSet");
-      if (_sdkRtc.set(dt)) {
+      // One retry: on the Metalio Plus the shared I2C bus has NACKed this write
+      // while WiFi was busy.
+      bool ok = _sdkRtc.set(dt);
+      if (!ok) {
+        delay(10);
+        ok = _sdkRtc.set(dt);
+      }
+      if (ok) {
         // Read back what actually landed, rather than trusting the struct we
         // handed over: a truncated or rejected burst shows up here immediately.
         logRawRegisters("postSet");

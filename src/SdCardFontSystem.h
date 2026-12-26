@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "BoardFontSizes.h"
 #include "fontIds.h"
 
 class GfxRenderer;
@@ -25,9 +26,9 @@ struct UiFontSize {
 /// or the active TTF family via TtfUiFallback) so UI text in scripts the
 /// built-ins lack matches the surrounding Latin.
 inline constexpr UiFontSize kUiFontSizes[] = {
-    {SMALL_FONT_ID, 8},
-    {UI_10_FONT_ID, 10},
-    {UI_12_FONT_ID, 12},
+    {SMALL_FONT_ID, scaledFontPointSize(8)},
+    {UI_10_FONT_ID, scaledFontPointSize(10)},
+    {UI_12_FONT_ID, scaledFontPointSize(12)},
 };
 
 /// Facade that owns the SD card font registry, manager, and resolver logic.

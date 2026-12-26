@@ -514,17 +514,19 @@ int CrosspointServices::bookCover(const char* path, uint32_t height, uint8_t* ou
   // Fork cover pipeline: PSRAM boards serve the thumb from the combined cache
   // (geometry keyed by the sleep-cover crop setting), legacy BMPs elsewhere.
   const bool cropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+  const int thumbPixels = UITheme::coverThumbPixels(ph);
   std::string thumb;
-  if (epub.ensureUsableThumb(ph, cropped, /*allowMigration=*/false)) {
+  if (epub.ensureUsableThumb(thumbPixels, cropped, /*allowMigration=*/false)) {
     thumb = UITheme::getCoverThumbPath(epub.lastThumbTemplate(), ph);
   } else {  // decode + cache on first use (slow)
     const bool cacheLoaded = epub.load(false, true);
-    if (!(cacheLoaded ? epub.generateThumbBmp(ph, cropped) : epub.generateThumbBmpFromSource(ph, cropped)))
+    if (!(cacheLoaded ? epub.generateThumbBmp(thumbPixels, cropped)
+                      : epub.generateThumbBmpFromSource(thumbPixels, cropped)))
       return packPlaceholderCover(out, cap, pw, ph);  // no cover image in this book
     thumb = UITheme::getCoverThumbPath(epub.lastThumbTemplate(), ph);
   }
   HalFile file;
-  if (!imagebake::openCoverBitmap("DSN", thumb.c_str(), ph, imagebake::CoverSection::Thumb, file))
+  if (!imagebake::openCoverBitmap("DSN", thumb.c_str(), thumbPixels, imagebake::CoverSection::Thumb, file))
     return packPlaceholderCover(out, cap, pw, ph);
   Bitmap bmp(file);
   if (bmp.parseHeaders() != BmpReaderError::Ok) return packPlaceholderCover(out, cap, pw, ph);

@@ -41,6 +41,9 @@ struct HalGPIO {
   uint8_t button = 0;
   unsigned long powerHeldMs = 20;
   void update() {}
+  uint32_t captureAt = 1000;
+  bool homePresent = false, homeTap = false, homePress = false;
+  uint32_t touchFrameTime() const { return captureAt; }
   bool wasAnyPressed() const { return pressed; }
   bool wasAnyReleased() const { return released; }
   // soak-fix7 consume-on-check contract (SDK InputManager.cpp:832-866): an
@@ -64,10 +67,11 @@ struct HalGPIO {
   unsigned long getHeldTime() const { return 900; }
   unsigned long getPowerButtonHeldTime() const { return powerHeldMs; }
   bool wasCapacitivePagePressed() const { return false; }
-  bool hasHomeKey() const { return false; }
-  bool wasHomeKeyTapped() const { return false; }
+  bool hasHomeKey() const { return homePresent; }
+  bool wasHomeKeyTapped() const { return homeTap; }
   bool wasHomeKeyLongPressed() const { return false; }
-  bool wasHomeKeyPressed() const { return false; }
+  bool wasHomeKeyPressed() const { return homePress; }
+  bool wasPinch(float&) const { return false; }
   // Fork async-input API the merged MappedInputManager::update() calls.
   void consumeTouchFrame() {}
   bool asyncInputActive() const { return false; }
@@ -90,10 +94,12 @@ namespace BoardConfig {
   bool isX4Pro() { return x4Pro; }
   bool paperMono = false;
   bool isPaperMono() { return paperMono; }
+  bool isMetalioEInk4Plus() { return false; }
 }
 unsigned long clockMs = 1000;
 unsigned long millis() { return clockMs; }
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
+constexpr unsigned long SHORTCUT_BUTTON_LONG_PRESS_MS = 500;
 struct CrossPointSettings {
   enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
   POWER_ACTIONS
@@ -111,6 +117,7 @@ struct CrossPointSettings {
   int sideButtonLayout = 0;
   enum { PREV_NEXT, NEXT_PREV, PREV_PREV, NEXT_NEXT, SIDE_BUTTONS_DISABLED };
   int frontButtonBack = 0, frontButtonConfirm = 0, frontButtonLeft = 0, frontButtonRight = 0;
+  int shortcutButtonTapAction = 0, shortcutButtonDoubleTapAction = 0, shortcutButtonLongPressAction = 0;
   CrossPointSettings() { frontButtonBack = HalGPIO::BTN_BACK; frontButtonConfirm = HalGPIO::BTN_CONFIRM;
                          frontButtonLeft = HalGPIO::BTN_LEFT; frontButtonRight = HalGPIO::BTN_RIGHT; }
 } SETTINGS;
@@ -268,6 +275,24 @@ int main() {
   }
 #endif
   SETTINGS.doublePwrBtn = doubleAction;
+
+  // HOME taps replay in one wall-clock instant but retain their capture spacing.
+  gpio.held = false; gpio.released = false;
+  gpio.homePresent = true;
+  SETTINGS.homeButtonTapAction = static_cast<int>(HomeButtonAction::Home);
+  SETTINGS.homeButtonDoubleTapAction = static_cast<int>(HomeButtonAction::ToggleFrontlight);
+  const auto home = [&](uint32_t at, bool tap, bool press=false) {
+    gpio.captureAt = at; gpio.homeTap = tap; gpio.homePress = press;
+    input.update();
+    return input.homeButtonAction();
+  };
+  assert(home(100, true) == HomeButtonAction::Ignore);
+  assert(home(500, false, true) == HomeButtonAction::Home);
+  assert(home(520, true) == HomeButtonAction::Ignore);
+  assert(home(871, false) == HomeButtonAction::Home);
+  assert(home(1000, true) == HomeButtonAction::Ignore);
+  assert(home(1100, false, true) == HomeButtonAction::Ignore);
+  assert(home(1120, true) == HomeButtonAction::ToggleFrontlight);
 }
 """
 harness = harness.replace("POWER_ACTIONS", power_actions)
