@@ -1241,6 +1241,7 @@ bool EpubReaderActivity::loadBook() {
       LOG_DBG("ERS", "Opened for first time, navigating to text reference at index %d", textSpineIndex);
     }
   }
+  if (!progressLoaded) progressManager.armFallbackPosition(static_cast<uint16_t>(currentSpineIndex));
 
   loadLinkStack();
   loadCachedBookmarks();

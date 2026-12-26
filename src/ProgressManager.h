@@ -70,6 +70,11 @@ class ProgressManager {
   ProgressManager& operator=(const ProgressManager&) = delete;
 
   void begin();
+  // Reader opened at `spineIndex` page 0 because no saved record could be
+  // read. While an existing progress.bin stays unreadable and the reader has
+  // not moved off that fallback page, save paths keep the file (upstream
+  // #4866); the first accepted position elsewhere clears the latch.
+  void armFallbackPosition(uint16_t spineIndex);
   // Book open: loads the on-disk record (if valid) as BOTH the current
   // progress and the last-flushed baseline, and registers the cache dir.
   // Returns true when a record was loaded (out fields filled, hasOffset
@@ -208,6 +213,12 @@ class ProgressManager {
   bool bookOpen_ = false;
   bool closing_ = false;      // closeBook() in progress: save()/saveTtf() reject updates
   bool writeQueued_ = false;  // worker owes a write
+  // Preserve-unreadable-progress latch (upstream #4866 port): set when the
+  // reader opens at a fallback spine with no loaded record; cleared by the
+  // first accepted save away from that fallback.
+  bool fallbackArmed_ = false;
+  uint16_t fallbackSpine_ = 0;
+  bool shouldKeepUnreadableFallback(uint16_t spineIndex, uint16_t pageNumber, const char* cachePathForCheck = nullptr);
   TaskHandle_t worker_ = nullptr;
   // Destructor handshake: set before waking the worker; the worker exits and
   // acknowledges on the semaphore below, so its loop can never touch freed

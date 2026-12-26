@@ -24,6 +24,11 @@ class HalStorage {
   static HalStorage& getInstance() { return instance; }
 
   bool openFileForRead(const char*, const char* path, HalFile& file) {
+    // Test control: transient card-read failure (file still exists).
+    if (failReadCount > 0) {
+      --failReadCount;
+      return false;
+    }
     const auto it = files.find(path);
     if (it == files.end() || it->second == kStubDirectoryMarker) return false;
     // Keep the string alive even if the map entry is erased or renamed while
@@ -159,6 +164,8 @@ class HalStorage {
   std::map<std::string, std::string> files;
   // Open-for-write failure counter (transient SD error simulation).
   int failWriteCount = 0;
+  // Open-for-read failure counter (card error while the file still exists).
+  int failReadCount = 0;
   // Publish (replaceFile) failure counter: makes the final rename fail once
   // per counter tick, after the destination was already removed.
   int failReplaceCount = 0;

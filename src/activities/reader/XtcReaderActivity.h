@@ -15,6 +15,7 @@
 class XtcReaderActivity final : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
   uint32_t currentPage = 0;
+  bool progressKnown = false;  // the saved page was read, or this reader has saved one
 
   enum class StatusBarOverlayPosition { Bottom, Top };
   struct StatusBarInfo {
@@ -29,7 +30,7 @@ class XtcReaderActivity final : public ReaderActivity {
   StatusBarInfo getStatusBarInfo() const;
   // Writes `page` into progress.bin; pass xtc->getPageCount() for the
   // terminal record (past the final page, matching the turn crossing).
-  void saveProgress(const uint32_t page) const;
+  void saveProgress(const uint32_t page);
   void loadProgress();
 #ifdef READING_STATS_ENABLED
   BookReadingStats stats;

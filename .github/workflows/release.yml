@@ -59,6 +59,12 @@ jobs:
             device: onepage
           - pio_env: ws397-gh_release
             device: ws397
+          - pio_env: m5paper_v11-gh_release
+            device: m5paper
+          - pio_env: lilygo_t5s3-gh_release
+            device: lilygo
+          - pio_env: papers3-gh_release
+            device: papers3
     steps:
       - uses: actions/checkout@v7
         with:
@@ -225,10 +231,10 @@ jobs:
           # cut — a silently missing device would otherwise ship half a release.
           # WS397 joins the matrix with upstream #3386 (fork keeps xerif names).
           version="${GITHUB_REF_NAME#v}"
-          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco onepage ws397; do
+          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco onepage ws397 m5paper lilygo papers3; do
             test -f "dist/xerif-${version}-${device}.bin"
           done
-          test "$(find dist -maxdepth 1 -type f -name 'xerif-*.bin' | wc -l)" -eq 10
+          test "$(find dist -maxdepth 1 -type f -name 'xerif-*.bin' | wc -l)" -eq 13
           test -s dist/LICENSE
           ls -la dist
           echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
@@ -260,6 +266,9 @@ jobs:
               "picco": "picco",
               "onepage": "onepage",
               "ws397": "ws397",
+              "m5paper": "m5paper",
+              "lilygo": "lilygo",
+              "papers3": "papers3",
           }
           version = os.environ["GITHUB_REF_NAME"].lstrip("v")
           # Sign one asset family (xerif). Only latest-generation firmware

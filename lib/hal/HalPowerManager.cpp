@@ -25,6 +25,10 @@
 #include <M5Pm1.h>
 #endif
 
+#if FREEINK_DEVICE_PAPERS3
+#include <BoardPaperS3.h>
+#endif
+
 HalPowerManager powerManager;  // Singleton instance
 
 // RTC slow memory survives deep sleep and firmware updates. Bump this whenever
@@ -230,6 +234,21 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const uint64_t autoPowerOffT
   // device down; a button click then restarts it through a cold boot.
   if (freeink::m5pm1::requestShutdown()) {
     delay(1000);  // allow the PMIC firmware time to drop power
+  }
+#endif
+#if FREEINK_DEVICE_PAPERS3
+  // Its only button feeds the PMS150G power latch rather than an ESP GPIO, so
+  // deep sleep would have no wake source. Release the latch; a button click
+  // then cold-boots it. On USB power the rail may stay up, so fall through.
+  BoardPaperS3::powerOff();
+  delay(1000);  // allow the latch time to drop power
+#endif
+#if FREEINK_DEVICE_LILYGO
+  // The PWR button feeds the charger's /QON rather than an ESP GPIO. On battery,
+  // ship mode cuts power so that button cold-boots the device. Skipped on USB:
+  // the rail would stay up anyway and an open BATFET stops the charge.
+  if (!gpio.isUsbConnected() && BatteryMonitor::enterShipMode()) {
+    delay(500);  // allow the charger time to drop power
   }
 #endif
 #if FREEINK_DEVICE_METALIO_EINK4
@@ -466,11 +485,29 @@ uint16_t HalPowerManager::getBatteryPercentage() const {
   // ADC boards have no gauge to fail: every read succeeds.
   _batteryHealthState = static_cast<uint8_t>(BatteryHealthState::HEALTHY);
 
+  // Charge current lifts the terminal voltage, so readings taken while
+  // charging and on battery must not be averaged together.
+  const bool charging = battery.isCharging();
+  if (charging != _batteryWasCharging) {
+    _batteryWasCharging = charging;
+    _batteryCachedPercent = 0;
+  }
+
+#if FREEINK_DEVICE_PAPERS3
+  // Bench readings while charging sat 110 to 200 mV above the rest voltage.
+  constexpr uint16_t CHARGE_LIFT_MV = 120;
+  const uint16_t millivolts = battery.readMillivolts();
+  const uint16_t sample = BatteryMonitor::percentageFromMillivolts(
+      charging && millivolts > CHARGE_LIFT_MV ? millivolts - CHARGE_LIFT_MV : millivolts);
+#else
+  const uint16_t sample = battery.readPercentage();
+#endif
+
   // smooth the battery %.
   if (_batteryCachedPercent == 0) {
-    _batteryCachedPercent = 10 * battery.readPercentage();
+    _batteryCachedPercent = 10 * sample;
   } else {
-    _batteryCachedPercent = (_batteryCachedPercent * 9 + battery.readPercentage() * 10) / 10;
+    _batteryCachedPercent = (_batteryCachedPercent * 9 + sample * 10) / 10;
   }
   return _batteryCachedPercent / 10;
 }

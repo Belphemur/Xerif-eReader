@@ -3,6 +3,7 @@
 #include <Logging.h>
 #include <Memory.h>
 
+#include <cstdio>
 #include <cstring>
 
 #include "../lib/Epub/CachePath.h"
@@ -440,6 +441,32 @@ ProgressManager::~ProgressManager() {
   releaseState();
 }
 
+void ProgressManager::armFallbackPosition(const uint16_t spineIndex) {
+  if (stateMutex_ == nullptr) return;
+  xSemaphoreTake(stateMutex_, portMAX_DELAY);
+  fallbackArmed_ = true;
+  fallbackSpine_ = spineIndex;
+  xSemaphoreGive(stateMutex_);
+}
+
+bool ProgressManager::shouldKeepUnreadableFallback(const uint16_t spineIndex, const uint16_t pageNumber,
+                                                   const char* cachePathForCheck) {
+  if (stateMutex_ == nullptr || pageNumber != 0) return false;
+  bool armed = false;
+  uint16_t fallbackSpine = 0;
+  char cachePath[sizeof(cachePath_)] = {};
+  xSemaphoreTake(stateMutex_, portMAX_DELAY);
+  armed = fallbackArmed_;
+  fallbackSpine = fallbackSpine_;
+  if (armed) memcpy(cachePath, cachePath_, sizeof(cachePath));
+  xSemaphoreGive(stateMutex_);
+  if (!armed || spineIndex != fallbackSpine || cachePath[0] == '\0') return false;
+  if (cachePathForCheck != nullptr && strcmp(cachePath, cachePathForCheck) != 0) return false;
+  char progressPath[sizeof(cachePath_) + 16] = {};
+  snprintf(progressPath, sizeof(progressPath), "%s/progress.bin", cachePath);
+  return Storage.exists(progressPath);
+}
+
 bool ProgressManager::openBook(const char* cachePath, uint16_t& spineIndex, uint16_t& pageNumber, uint16_t& pageCount,
                                uint32_t& visibleTextOffset) {
   if (diskMutex_ == nullptr || current_ == nullptr) {
@@ -454,6 +481,8 @@ bool ProgressManager::openBook(const char* cachePath, uint16_t& spineIndex, uint
   ttfHasFlushed_ = false;
   closing_ = false;
   writeQueued_ = false;
+  fallbackArmed_ = false;
+  fallbackSpine_ = 0;
   lastFlushSec_ = static_cast<uint32_t>(millis() / 1000);
   xSemaphoreGive(stateMutex_);
   LOG_DBG(MUTEX_TAG, "openBook(): prior state reset");
@@ -878,6 +907,10 @@ bool ProgressManager::saveNowRecord(const char* cachePath, const Record& rec) {
     LOG_DBG(MUTEX_TAG, "saveNow(): unavailable (disk mutex/state null)");
     return false;
   }
+  if (shouldKeepUnreadableFallback(rec.spineIndex, rec.pageNumber, cachePath)) {
+    LOG_ERR(MUTEX_TAG, "Saved position could not be read; keeping it");
+    return true;
+  }
   // Bypass saves (KOReader sync, cache-clear backup, footnote origin) are
   // authoritative: commitRecord adopts the record as the live mirror when it
   // differs from current_, so a worker or closeBook() flush cannot overwrite
@@ -1032,12 +1065,28 @@ bool ProgressManager::commitRecord(const char* cachePath, const Record& rec, con
       LOG_DBG(MUTEX_TAG, "commitRecord(): session ended — dropping stale snapshot");
       return true;  // nothing owed to the closed session
     }
+    if (shouldKeepUnreadableFallback(rec.spineIndex, rec.pageNumber, cachePath)) {
+      // Preserve an existing unreadable progress.bin until the reader moves
+      // off its fallback page. Settle the in-memory baseline so flushChanged
+      // reports success, but leave the latch armed until a real write lands.
+      LOG_ERR(MUTEX_TAG, "Saved position could not be read; keeping it");
+      xSemaphoreTake(stateMutex_, portMAX_DELAY);
+      if (bookOpen_ && strcmp(cachePath_, cachePath) == 0) {
+        *lastFlushed_ = rec;
+        lastFlushSec_ = static_cast<uint32_t>(millis() / 1000);
+        writeQueued_ = false;
+      }
+      xSemaphoreGive(stateMutex_);
+      xSemaphoreGive(diskMutex_);
+      return true;
+    }
   }
   const bool ok = saveRecord(cachePath, rec);
   if (ok) {
     xSemaphoreTake(stateMutex_, portMAX_DELAY);
     const bool sameBook = bookOpen_ && strcmp(cachePath_, cachePath) == 0;
     if (sameBook) {
+      fallbackArmed_ = false;
       if (*current_ == rec) {
         *lastFlushed_ = rec;
         ttfHasFlushed_ = true;
