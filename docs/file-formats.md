@@ -91,6 +91,15 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 85
+
+Merged layout: the fork's Version 84 (guidelines merged layout below) combined with
+upstream's Version 84 anchor-page fix. Both parents consumed Version 84 differently, so
+the merged layout is Version 85 and both parents' caches are invalidated.
+
+Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps
+so inline, block-boundary, and carried-line anchors rebuild with exact rendered page numbers.
+
 ### Version 84
 
 Merged layout: the fork's Version 82 (sparse justified lines stay ragged and stretch is

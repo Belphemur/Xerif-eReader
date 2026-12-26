@@ -173,7 +173,12 @@ namespace {
 // v84: Both parents consumed the next layout change differently (fork v82, upstream
 //      v83), so the merged layout is max(82, 83) + 1 = v84 and both parents'
 //      caches are invalidated.
-constexpr uint8_t SECTION_FILE_VERSION = 84;
+// v85: Record non-TOC anchors on their exact rendered page (including multi-page
+//      paragraphs and carry-over) (upstream #4924, its v84). Both parents consumed
+//      v84 for different changes (fork: merged guidelines layout; upstream: anchor
+//      page fix), so the merged layout is max(84, 84) + 1 = v85 and both parents'
+//      v84 caches are invalidated.
+constexpr uint8_t SECTION_FILE_VERSION = 85;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -190,7 +195,7 @@ constexpr uint8_t SECTION_FILE_INCOMPLETE_VERSION = 0;
 // format version, so a stale-format partial otherwise passes the header check and
 // only fails (noisily, via the block-decode error path) when a page is loaded.
 // Derived so the pairing can't be forgotten: 0xFE for v28, 0xFD for v29, ...,
-// 0xC6 for v84. Stale v81/v82/v83 partial files therefore fail the header check too.
+// 0xC5 for v85. Stale v81-v84 partial files therefore fail the header check too.
 constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xFE - (SECTION_FILE_VERSION - 28);
 constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(bool) + sizeof(uint8_t) +
                                  sizeof(uint16_t) + sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) +
@@ -795,7 +800,8 @@ std::optional<uint16_t> Section::findUnindexedAnchor(const std::string& anchor) 
 std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor) const {
   if (!build_ || !build_->parser) return std::nullopt;
   for (const auto& [key, page] : build_->parser->getAnchors()) {
-    if (key == anchor) return page;
+    // Wait until the anchor's page is emitted so page-break carry-over has finalized its index.
+    if (key == anchor && page < builtPageCount_) return page;
   }
   return std::nullopt;
 }
