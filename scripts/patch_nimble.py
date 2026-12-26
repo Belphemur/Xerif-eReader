@@ -52,6 +52,11 @@ def patch_nimble(_env):
         return
     patched_any = False
     for env_dir in sorted(os.listdir(libdeps_dir)):
+        # The ESP32-S31 env builds only NimBLE-Arduino's C++ wrapper against
+        # ESP-IDF's prebuilt host; patch_nimble_s31.py owns its files and
+        # guards their exact upstream hashes, so do not edit them here.
+        if env_dir.startswith("metalio_eink4_plus"):
+            continue
         nimconfig = os.path.join(
             libdeps_dir, env_dir, "NimBLE-Arduino", "src", "nimconfig.h")
         if not os.path.isfile(nimconfig):

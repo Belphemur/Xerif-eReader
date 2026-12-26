@@ -63,6 +63,8 @@ constexpr BoardEntry ENTRIES[] = {
     {BoardConfig::Board::EegoA4, "EEGO_A4", "EEGO_A4", &BoardConfig::EEGO_A4},
     {BoardConfig::Board::OnePage, "ONEPAGE", "ONEPAGE", &BoardConfig::ONEPAGE},
     {BoardConfig::Board::MetalioEInk4, "METALIO_EINK4", "METALIO_EINK4", &BoardConfig::METALIO_EINK4},
+    {BoardConfig::Board::MetalioEInk4Plus, "METALIO_EINK4_PLUS", "METALIO_EINK4_PLUS",
+     &BoardConfig::METALIO_EINK4_PLUS},
     {BoardConfig::Board::WsEpaper397, "WS397", "WS_EPAPER_397", &BoardConfig::WS_EPAPER_397},
     {BoardConfig::Board::Picco, "PICCO", "PICCO", &BoardConfig::PICCO},
 };
@@ -74,7 +76,7 @@ struct DeviceFlags {
 };
 
 constexpr size_t ENTRY_COUNT = sizeof(ENTRIES) / sizeof(ENTRIES[0]);
-constexpr size_t DEVICE_COUNT = 18;  // 19 boards, X3's two profiles share a device key
+constexpr size_t DEVICE_COUNT = 19;  // 20 boards, X3's two profiles share a device key
 
 bool menuButton(const BoardConfig::BoardProfile& profile) {
   return profile.input.confirm != BoardConfig::PIN_UNASSIGNED || profile.touch.synthesizeConfirm;
