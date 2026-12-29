@@ -178,7 +178,12 @@ namespace {
 //      v84 for different changes (fork: merged guidelines layout; upstream: anchor
 //      page fix), so the merged layout is max(84, 84) + 1 = v85 and both parents'
 //      v84 caches are invalidated.
-constexpr uint8_t SECTION_FILE_VERSION = 85;
+// v86: Footnotes are stored on the page their reference is drawn on, also after
+//      hyphenated words (upstream #4999, its v85). Both parents consumed v85 for
+//      different changes (fork: merged guidelines/anchor layout; upstream:
+//      footnote page fix), so the merged layout is max(85, 85) + 1 = v86 and both
+//      parents' v85 caches are invalidated.
+constexpr uint8_t SECTION_FILE_VERSION = 86;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

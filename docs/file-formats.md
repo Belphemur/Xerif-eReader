@@ -91,14 +91,17 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 85
+### Version 86
 
-Merged layout: the fork's Version 84 (guidelines merged layout below) combined with
-upstream's Version 84 anchor-page fix. Both parents consumed Version 84 differently, so
-the merged layout is Version 85 and both parents' caches are invalidated.
+Merged layout: the fork's Version 85 (merged guidelines layout and anchor-page fix)
+combined with upstream's Version 85 footnote-page fix. Both parents consumed Version 85
+differently, so the merged layout is Version 86 and both parents' caches are invalidated.
 
-Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps
-so inline, block-boundary, and carried-line anchors rebuild with exact rendered page numbers.
+Binary layout unchanged from Version 77. Each footnote is stored on the page its
+reference is drawn on; words hyphenated earlier in the paragraph used to put it one page
+too early. Invalidates cached completed and partial section anchor maps so inline,
+block-boundary, and carried-line anchors rebuild with exact rendered page numbers.
+Completed and partial sections rebuild.
 
 ### Version 84
 
