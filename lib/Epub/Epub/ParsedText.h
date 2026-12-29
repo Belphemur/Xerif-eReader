@@ -71,7 +71,7 @@ class ParsedText {
   int wordFontId(size_t wordIndex, int blockFontId) const;
   struct LinkTarget {
     std::string href;
-    uint16_t reference;
+    uint16_t reference = 0;
   };
   std::vector<LinkTarget> linkTargets;
   // Source visible-text offset identifying the logical word. Layout-generated

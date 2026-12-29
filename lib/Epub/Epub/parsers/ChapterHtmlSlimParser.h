@@ -248,7 +248,7 @@ class ChapterHtmlSlimParser {
   bool currentReferencePlaced = false;  // its first line was laid out while the link was still open
   struct PendingFootnote {
     FootnoteEntry entry;
-    uint16_t reference;
+    uint16_t reference = 0;
   };
   std::vector<PendingFootnote> pendingFootnotes;  // of the lines still to lay out, in text order
   int wordsExtractedInBlock = 0;
