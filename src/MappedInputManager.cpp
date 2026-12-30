@@ -80,7 +80,6 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
     if (drainedRelease[physical]) releasedEdges |= static_cast<uint8_t>(1u << physical);
   }
   if (deferHomeButtonAction) {
-#if FREEINK_CAP_TOUCH
     // Entering a blocking transfer (kody 7JYi): verdicts raised/consumed by
     // THIS dispatch already delivered — clear them at the transition into
     // the pump so they cannot re-fire on the first post-transfer dispatch.
@@ -96,7 +95,6 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       powerConfirmPressArmed = false;
     }
     pumpingDispatch = true;
-#endif
     // Blocking-transfer pump (OpdsBookBrowserActivity, FontDownloadActivity,
     // CrossPointWebServerActivity). Pump frames serve THIS tick's fresh
     // edges in the live masks (kody 8Y_L): Back cancellation reads
@@ -131,7 +129,6 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
     framePressedEdges = pressedEdges;
     frameReleasedEdges = releasedEdges;
   } else {
-#if FREEINK_CAP_TOUCH
     if (pumpingDispatch) {
       // First dispatch after a transfer: verdicts raised mid-transfer
       // deliver in THIS frame — keep them; the per-frame reset resumes
@@ -150,7 +147,6 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
     // the arm register clears so it cannot serve twice.
     powerConfirmPressActive = powerConfirmPressArmed;
     powerConfirmPressArmed = false;
-#endif
     // Normal dispatch (kody 8ZCi): the pending edges compose into THIS
     // frame exactly once, BEFORE the Power window classifies below.
     // Parked release bits are post-classification outcomes (they were
@@ -196,7 +192,6 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
     if ((framePressedEdges & (1u << physical)) == 0) framePressedCounts[physical] = 0;
     if ((frameReleasedEdges & (1u << physical)) == 0) frameReleasedCounts[physical] = 0;
   }
-#if FREEINK_CAP_TOUCH
   // Arm the synthesized press the tick the Confirm verdict DELIVERS (kody
   // 6O2u's one-frame lag): normal dispatches only — pump frames deliver
   // nothing, and the arm is edge state that dies at the next shift. The
@@ -208,7 +203,6 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) {
     powerConfirmPressArmed = true;
   }
-#endif
   // Shared keys are physically held before the SDK emits logical Power
   // (upstream #4407 port): the wake/restart qualification state machine.
   // Edges move through the drained frame snapshot ONLY: the drain loop above
@@ -265,6 +259,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
 #endif
   powerSleepFrame = false;
   powerSingleClickFrame = false;
+  powerBackFrame = false;
   const bool classifyPower =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
   if (classifyPower && !gpio.isPressed(HalGPIO::BTN_DOWN) && !powerButtonInput.suppressesHold() &&
@@ -307,13 +302,17 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         case CrossPointSettings::PWR_FRONTLIGHT:
           homeAction = HomeButtonAction::ToggleFrontlight;
           break;
+        case CrossPointSettings::PWR_BACK:
+          powerBackFrame = true;
+          break;
       }
     }
   } else {
     powerButtonClickInput.reset();
   }
-  // Touch boards without a home key: a short power click can carry a reader
-  // shortcut (see SHORT_PWRBTN). The probe is upstream #4407's
+  // Without double-click classification, a short power click can carry a
+  // reader shortcut or Back (see SHORT_PWRBTN). Touch boards without a home
+  // key use this path too. The probe is upstream #4407's
   // wasShortPowerReleased() (wake/restart-qualified: a wake press's release
   // or a consumed gesture release never dispatches a shortcut), not a raw
   // served-mask read — the served mask alone would re-introduce exactly the
@@ -328,6 +327,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         break;
       case CrossPointSettings::PWR_READER_MENU:
         homeAction = HomeButtonAction::ReaderMenu;
+        break;
+      case CrossPointSettings::PWR_BACK:
+        powerBackFrame = true;
         break;
       default:
         break;
@@ -459,13 +461,9 @@ uint8_t MappedInputManager::wasPressedCount(const Button button) const {
   // Deliberately read-only: consumePowerConfirmPress() must stay available to
   // the boolean read.
   const bool singleShot =
-      (button == Button::Confirm &&
-       (remoteInput.button == RemoteButton::Confirm || homeAction == HomeButtonAction::Confirm
-#if FREEINK_CAP_TOUCH
-        || powerConfirmPressActive
-#endif
-        )) ||
-      (button == Button::Back && (remoteInput.button == RemoteButton::Back || wasBackGesture())) ||
+      (button == Button::Confirm && (remoteInput.button == RemoteButton::Confirm ||
+                                     homeAction == HomeButtonAction::Confirm || powerConfirmPressActive)) ||
+      (button == Button::Back && (remoteInput.button == RemoteButton::Back || powerBackFrame || wasBackGesture())) ||
       ((button == Button::NavNext || button == Button::Right) && remoteInput.button == RemoteButton::Next) ||
       ((button == Button::NavPrevious || button == Button::Left) && remoteInput.button == RemoteButton::Previous);
   if (singleShot && count == 0) count = 1;
@@ -476,13 +474,9 @@ uint8_t MappedInputManager::wasReleasedCount(const Button button) const {
   uint8_t count = edgeCountSnapshot(button, false);
   // Same single-shot folds as wasReleased(), for release-mode triggers.
   const bool singleShot =
-      (button == Button::Confirm &&
-       (remoteInput.button == RemoteButton::Confirm || homeAction == HomeButtonAction::Confirm
-#if FREEINK_CAP_TOUCH
-        || wasPowerConfirmClick()
-#endif
-            )) ||
-      (button == Button::Back && (remoteInput.button == RemoteButton::Back || wasBackGesture())) ||
+      (button == Button::Confirm && (remoteInput.button == RemoteButton::Confirm ||
+                                     homeAction == HomeButtonAction::Confirm || wasPowerConfirmClick())) ||
+      (button == Button::Back && (remoteInput.button == RemoteButton::Back || powerBackFrame || wasBackGesture())) ||
       ((button == Button::NavNext || button == Button::Right) && remoteInput.button == RemoteButton::Next) ||
       ((button == Button::NavPrevious || button == Button::Left) && remoteInput.button == RemoteButton::Previous);
   if (singleShot && count == 0) count = 1;
@@ -835,16 +829,15 @@ bool MappedInputManager::consumePowerConfirmPress() const {
 }
 
 bool MappedInputManager::wasPowerConfirmClick() const {
-  // Touchless builds compile gpio.hasTouch() to a constant false (upstream #4852).
-  // cppcheck-suppress knownConditionTrueFalse
-  if (!gpio.hasTouch() || SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) return false;
+  if (SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) return false;
   // Wait out the power double-click window before treating the first release
   // as Confirm on every board that classifies doubles (upstream #4494
-  // broadened the X4-Pro-only gate with hasPowerDoubleClick()). With the
-  // shortcut disabled (doublePwrBtn == Ignore), and on other touch boards,
-  // the release counts directly — from the SERVED SNAPSHOT (soak-fix7): the
-  // served release bit is qualified by upstream #4407's wake/restart state
-  // machine, so a wake or consumed release never counts as Confirm either.
+  // broadened the X4-Pro-only gate with hasPowerDoubleClick(); #4736 dropped
+  // the touch-only gate so button-only boards can use the action too). With
+  // the shortcut disabled (doublePwrBtn == Ignore), the release counts
+  // directly — from the SERVED SNAPSHOT (soak-fix7): the served release bit
+  // is qualified by upstream #4407's wake/restart state machine, so a wake or
+  // consumed release never counts as Confirm either.
   if (CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE)
     return powerConfirmClickFrame;
   return wasShortPowerReleased() && gpio.getPowerButtonHeldTime() <= SETTINGS.getPowerButtonDuration();
@@ -863,14 +856,13 @@ bool MappedInputManager::wasPressed(const Button button) const {
   if ((button == Button::NavPrevious || button == Button::Left) && remoteInput.button == RemoteButton::Previous)
     return true;
   if (button == Button::Confirm && homeAction == HomeButtonAction::Confirm) return true;
-  if (button == Button::Back && wasBackGesture()) return true;
-#if FREEINK_CAP_TOUCH
+  if (button == Button::Back && (powerBackFrame || wasBackGesture())) return true;
   // PWR_CONFIRM: the click is release-driven (qodo Q1 — one power release
   // must not surface as press AND release in the same tick), but the
   // synthesized activation PRESS is served on a later read so press-driven
-  // Confirm consumers still work (kody 6O2u).
+  // Confirm consumers still work (kody 6O2u). Not touch-gated (upstream
+  // #4736: button-only boards can bind Confirm too).
   if (button == Button::Confirm && consumePowerConfirmPress()) return true;
-#endif
   // Upstream #4407: a short PWR_CONFIRM click also serves as a Confirm
   // PRESS on its release tick (upstream's wasPressed calls
   // wasPowerConfirmClick() before the raw edge read).
@@ -896,10 +888,8 @@ bool MappedInputManager::wasReleased(const Button button) const {
   if ((button == Button::NavPrevious || button == Button::Left) && remoteInput.button == RemoteButton::Previous)
     return true;
   if (button == Button::Confirm && homeAction == HomeButtonAction::Confirm) return true;
-  if (button == Button::Back && wasBackGesture()) return true;
-#if FREEINK_CAP_TOUCH
+  if (button == Button::Back && (powerBackFrame || wasBackGesture())) return true;
   if (button == Button::Confirm && wasPowerConfirmClick()) return true;
-#endif
   return edgeSnapshot(button, false);
 }
 
@@ -951,7 +941,7 @@ bool MappedInputManager::wasAnyReleased() const { return frameReleasedEdges != 0
 
 unsigned long MappedInputManager::getHeldTime() const {
   // A mapped action has its own meaning, independent of the contact duration.
-  if (hasRemoteClick() || homeAction != HomeButtonAction::Ignore) return 0;
+  if (hasRemoteClick() || homeAction != HomeButtonAction::Ignore || powerBackFrame) return 0;
   if (framePressedEdges == 0 && frameReleasedEdges == 0 && touchHeldOverrideValid &&
       millis() - touchHeldOverrideAt <= TOUCH_HELD_OVERRIDE_WINDOW_MS) {
     return touchHeldOverrideMs;

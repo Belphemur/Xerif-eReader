@@ -92,9 +92,10 @@ bool migrate(bool missing, uint8_t savedSide) {
 bool MappedInputManager::wasPressed(Button b) const { return mapButton(b, &HalGPIO::wasPressed); }
 bool MappedInputManager::wasReleased(Button b) const { return mapButton(b, &HalGPIO::wasReleased); }
 bool MappedInputManager::wasLongPressed(Button, unsigned long) const { return false; }
-// Fork edge-count folds reference the back-gesture source; defined outside the
-// spliced region in production, stubbed to "no gesture" here.
+// Fork edge-count folds reference the back-gesture and PWR_CONFIRM sources;
+// both are defined outside the spliced region in production, stubbed here.
 bool MappedInputManager::wasBackGesture() const { return false; }
+bool MappedInputManager::wasPowerConfirmClick() const { return false; }
 struct {
   bool wasTiltedForward() const { return false; }
   bool wasTiltedBack() const { return false; }

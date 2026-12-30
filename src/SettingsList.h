@@ -182,9 +182,10 @@ struct ShortPowerButtonOption {
 // Menu order differs from the persisted enum order, so map by value. Fork
 // adaptation of upstream's runtime builder: touch boards keep the fork's full
 // list (Confirm AND Save Clipping); button-only boards keep the five base
-// actions. Upstream's touch-without-home-key extras (Bookmark/Sync/Reader
-// menu) are not shipped by this fork; their enum values stay reserved so old
-// saves keep their meaning.
+// actions, plus upstream #4736's Confirm/Back where the power key is separate
+// (hasPowerDoubleClick). Upstream's touch-without-home-key extras
+// (Bookmark/Sync/Reader menu) are not shipped by this fork; their enum values
+// stay reserved so old saves keep their meaning.
 inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
   std::vector<ShortPowerButtonOption> options = {{StrId::STR_IGNORE, CrossPointSettings::IGNORE},
                                                  {StrId::STR_SLEEP, CrossPointSettings::SLEEP},
@@ -192,10 +193,15 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
                                                  {StrId::STR_FORCE_REFRESH, CrossPointSettings::FORCE_REFRESH},
                                                  {StrId::STR_FOOTNOTES, CrossPointSettings::FOOTNOTES}};
   options.reserve(CrossPointSettings::SHORT_PWRBTN_COUNT);
-  if (BoardConfig::hasTouch()) {
+  // Not offered where the power key is already Confirm (touch boards keep Confirm).
+  const bool powerIsSeparate = CrossPointSettings::hasPowerDoubleClick();
+  if (BoardConfig::hasTouch() || powerIsSeparate) {
     options.push_back({StrId::STR_CONFIRM, CrossPointSettings::PWR_CONFIRM});
-    options.push_back({StrId::STR_SAVE_CLIPPING, CrossPointSettings::CREATE_CLIPPING});
+    if (BoardConfig::hasTouch()) {
+      options.push_back({StrId::STR_SAVE_CLIPPING, CrossPointSettings::CREATE_CLIPPING});
+    }
   }
+  if (powerIsSeparate) options.push_back({StrId::STR_BACK, CrossPointSettings::PWR_BACK});
   // Touch boards without a home key have no button for these shortcuts; the
   // EEGO A4 offers them on the power button as well.
   if (BoardConfig::hasTouch() && (!BoardConfig::hasHomeKey() || BoardConfig::isEegoA4())) {

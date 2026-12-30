@@ -116,6 +116,7 @@ class MappedInputManager {
   void resetPowerButtonInput() const {
     powerButtonClickInput.reset();
     powerSingleClickFrame = false;
+    powerBackFrame = false;
     powerSleepFrame = false;
     deferredPowerSleepFrame = false;
   }
@@ -319,6 +320,8 @@ class MappedInputManager {
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
   mutable bool powerSingleClickFrame = false;
+  // Power click mapped to Back (PWR_BACK); reported as Button::Back.
+  mutable bool powerBackFrame = false;
   mutable bool powerSleepFrame = false;
   mutable bool deferredPowerSleepFrame = false;
   // This frame's raw Power release edge from the drain loop (set in
