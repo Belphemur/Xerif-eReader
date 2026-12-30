@@ -103,6 +103,9 @@ too early. Invalidates cached completed and partial section anchor maps so inlin
 block-boundary, and carried-line anchors rebuild with exact rendered page numbers.
 Completed and partial sections rebuild.
 
+CSS cache version 23 stores `auto` for an image's `width` or `height` as length unit 5, so it
+replaces the size set by a less specific rule. Older CSS caches and their sections are rebuilt.
+
 ### Version 84
 
 Merged layout: the fork's Version 82 (sparse justified lines stay ragged and stretch is
